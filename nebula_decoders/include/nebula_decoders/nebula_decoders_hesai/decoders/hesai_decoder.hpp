@@ -139,6 +139,25 @@ private:
     const bool filters_can_return_early = !blockage_mask_plugin_;
 
     for (size_t channel_id = 0; channel_id < SensorT::packet_t::n_channels; ++channel_id) {
+      CorrectedAngleData corrected_angle_data =
+        angle_corrector_.get_corrected_angle_data(raw_azimuth, channel_id);
+      float azimuth = corrected_angle_data.azimuth_rad;
+
+      bool in_fov = angle_is_between(scan_cut_angles_.fov_min, scan_cut_angles_.fov_max, azimuth);
+      if (!in_fov) {
+        continue;
+      }
+
+      bool in_current_scan = true;
+
+      if (
+        angle_corrector_.is_inside_overlap(last_azimuth_, raw_azimuth) &&
+        angle_is_between(
+          scan_cut_angles_.scan_emit_angle, scan_cut_angles_.scan_emit_angle + deg2rad(20),
+          azimuth)) {
+        in_current_scan = false;
+      }
+
       // Find the units corresponding to the same return group as the current one.
       // These are used to find duplicates in multi-return mode.
       return_units.clear();
@@ -198,25 +217,6 @@ private:
 
         if (filters_can_return_early && !point_is_valid) {
           continue;
-        }
-
-        CorrectedAngleData corrected_angle_data =
-          angle_corrector_.get_corrected_angle_data(raw_azimuth, channel_id);
-        float azimuth = corrected_angle_data.azimuth_rad;
-
-        bool in_fov = angle_is_between(scan_cut_angles_.fov_min, scan_cut_angles_.fov_max, azimuth);
-        if (!in_fov) {
-          continue;
-        }
-
-        bool in_current_scan = true;
-
-        if (
-          angle_corrector_.is_inside_overlap(last_azimuth_, raw_azimuth) &&
-          angle_is_between(
-            scan_cut_angles_.scan_emit_angle, scan_cut_angles_.scan_emit_angle + deg2rad(20),
-            azimuth)) {
-          in_current_scan = false;
         }
 
         auto & frame = in_current_scan ? decode_frame_ : output_frame_;

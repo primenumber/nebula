@@ -127,6 +127,66 @@ public:
     return min_offset_ns;
   }
 
+  /// @brief Get the return type of the point for single return modes
+  /// @param return_mode The sensor's currently active return mode
+  /// @return The return type of the point
+  virtual ReturnType get_single_return_type(hesai_packet::return_mode::ReturnMode return_mode)
+  {
+    switch (return_mode) {
+      case hesai_packet::return_mode::SINGLE_FIRST:
+        return ReturnType::FIRST;
+      case hesai_packet::return_mode::SINGLE_SECOND:
+        return ReturnType::SECOND;
+      case hesai_packet::return_mode::SINGLE_STRONGEST:
+        return ReturnType::STRONGEST;
+      case hesai_packet::return_mode::SINGLE_LAST:
+        return ReturnType::LAST;
+      default:
+        return ReturnType::UNKNOWN;
+    }
+  }
+
+  /// @brief Get the return type of the point given by return_idx
+  ///
+  /// For duplicate points, the return type is reported as @ref ReturnType::IDENTICAL for all
+  /// identical points. For DUAL_LAST_STRONGEST and DUAL_FIRST_STRONGEST, if the last/first point is
+  /// also the strongest, it will be returned as @ref ReturnType::LAST_STRONGEST / @ref
+  /// ReturnType::FIRST_STRONGEST respectively, with the second point being reported as @ref
+  /// ReturnType::SECONDSTRONGEST.
+  ///
+  /// @param return_mode The sensor's currently active return mode
+  /// @param return_idx The block index of the point within the group of blocks that make up the
+  /// return group (e.g. either 0 or 1 for dual return)
+  /// @param return_units The units corresponding to all the returns in the group. These are usually
+  /// from the same column across adjascent blocks.
+  /// @return The return type of the point
+  virtual std::pair<ReturnType, ReturnType> get_dual_return_type(hesai_packet::return_mode::ReturnMode& return_mode, const typename PacketT::body_t::block_t::unit_t& first,
+                        typename PacketT::body_t::block_t::unit_t& second)
+  {
+    switch (return_mode) {
+      case hesai_packet::return_mode::DUAL_LAST_STRONGEST:
+        if (first.reflectivity >= second.reflectivity) {
+          return {ReturnType::LAST_STRONGEST, ReturnType::STRONGEST};
+        } else {
+          return {ReturnType::LAST, ReturnType::SECONDSTRONGEST};
+        }
+      case hesai_packet::return_mode::DUAL_FIRST_SECOND:
+        return {ReturnType::FIRST, ReturnType::SECOND};
+      case hesai_packet::return_mode::DUAL_FIRST_LAST:
+        return {ReturnType::FIRST, ReturnType::LAST};
+      case hesai_packet::return_mode::DUAL_FIRST_STRONGEST:
+        if (first.reflectivity >= second.reflectivity) {
+          return {ReturnType::FIRST_STRONGEST, ReturnType::STRONGEST};
+        } else {
+          return {ReturnType::FIRST, ReturnType::SECONDSTRONGEST};
+        }
+      case hesai_packet::return_mode::DUAL_STRONGEST_SECONDSTRONGEST:
+        return {ReturnType::STRONGEST, ReturnType::SECONDSTRONGEST};
+      default:
+        return {ReturnType::UNKNOWN, ReturnType::UNKNOWN};
+    }
+  }
+
   /// @brief Get the return type of the point given by return_idx
   ///
   /// For duplicate points, the return type is reported as @ref ReturnType::IDENTICAL for all

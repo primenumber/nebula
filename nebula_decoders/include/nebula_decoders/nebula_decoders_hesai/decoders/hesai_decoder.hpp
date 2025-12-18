@@ -402,7 +402,6 @@ private:
       for (size_t i = 0; i < vec_len; ++i) {
         auto & frame = in_current_scan[i] ? decode_frame_ : output_frame_;
         const auto & first = packet_.body.blocks[start_block_id].units[channel_id + i];
-        const auto & second = packet_.body.blocks[start_block_id + 1].units[channel_id + i];
 
         if (frame.blockage_mask) {
           frame.blockage_mask->update(
@@ -414,7 +413,11 @@ private:
             frame.pointcloud->emplace_back(first_point);
           }
         }
+      }
 
+      for (size_t i = 0; i < vec_len; ++i) {
+        auto & frame = in_current_scan[i] ? decode_frame_ : output_frame_;
+        const auto & second = packet_.body.blocks[start_block_id + 1].units[channel_id + i];
         if (frame.blockage_mask) {
           frame.blockage_mask->update(
             azimuths[i], channel_id + i, sensor_.get_blockage_type(second.distance));

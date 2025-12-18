@@ -288,6 +288,42 @@ private:
     }
   }
 
+  std::array<NebulaPoint, vec_len> make_points(
+    const std::array<float, vec_len> & distances,
+    const std::array<uint8_t, vec_len> & reflectivities,
+    const CorrectedAngleDataVec & corrected_angle_data, uint64_t packet_timestamp_ns,
+    const std::array<uint32_t, vec_len> in_current_scan, size_t block_id, size_t channel_id_from,
+    std::array<ReturnType, vec_len> return_types)
+  {
+    std::array<NebulaPoint, vec_len> points;
+    for (size_t i = 0; i < vec_len; ++i) {
+      const auto & frame = in_current_scan[i] ? decode_frame_ : output_frame_;
+      uint64_t scan_timestamp_ns = frame.scan_timestamp_ns;
+      NebulaPoint & point = points[i];
+      float distance = distances[i];
+      point.distance = distance;
+      point.intensity = reflectivities[i];
+      point.time_stamp = get_point_time_relative(
+        scan_timestamp_ns, packet_timestamp_ns, block_id, channel_id_from + i);
+
+      point.return_type = static_cast<uint8_t>(return_types[i]);
+      point.channel = channel_id_from + i;
+
+      // The raw_azimuth and channel are only used as indices, sin/cos functions use the precise
+      // corrected angles
+      float xy_distance = distance * corrected_angle_data.cos_elevation[i];
+      point.x = xy_distance * corrected_angle_data.sin_azimuth[i];
+      point.y = xy_distance * corrected_angle_data.cos_azimuth[i];
+      point.z = distance * corrected_angle_data.sin_elevation[i];
+
+      // The driver wrapper converts to degrees, expects radians
+      point.azimuth = corrected_angle_data.azimuth_rad[i];
+      point.elevation = corrected_angle_data.elevation_rad[i];
+    }
+
+    return points;
+  }
+
   void convert_dual_return(size_t start_block_id)
   {
     using namespace cv;
@@ -334,46 +370,46 @@ private:
         first_reflectivities, second_reflectivities);
 
       // Keep only last of multiple identical points
-      for (size_t i = 0; i < vec_len; ++i) {
-        auto first_return_type = first_return_types[i];
-        if (first_return_type == ReturnType::IDENTICAL) {
-          first_point_is_valid[i] = 0;
-        }
+      using namespace cv;
+      const auto return_type_identical = v_setall_u32(static_cast<uint32_t>(ReturnType::IDENTICAL));
+      for (size_t i = 0; i < vec_len; i += 4) {
+        const auto first_type_vec =
+          v_load(reinterpret_cast<const uint32_t *>(first_return_types.data() + i));
+        const auto is_identical = first_type_vec == return_type_identical;
+        const auto mask = v_reinterpret_as_u32(is_identical);
+        v_store(first_point_is_valid.data() + i, ~mask & v_load(first_point_is_valid.data() + i));
       }
 
       // Keep only last (if any) of multiple points that are too close
-      for (size_t i = 0; i < vec_len; ++i) {
-        float first_distance = first_distances[i];
-        float second_distance = second_distances[i];
-        if (
-          fabsf(second_distance - first_distance) <
-          sensor_configuration_->dual_return_distance_threshold) {
-          first_point_is_valid[i] = 0;
-        }
+      for (size_t i = 0; i < vec_len; i += 4) {
+        const auto first_distance_vec =
+          v_load(reinterpret_cast<const float *>(first_distances.data() + i));
+        const auto second_distance_vec =
+          v_load(reinterpret_cast<const float *>(second_distances.data() + i));
+        const auto distance_diff = v_absdiff(first_distance_vec, second_distance_vec);
+        const auto threshold = v_setall_f32(sensor_configuration_->dual_return_distance_threshold);
+        const auto is_below_threshold = distance_diff < threshold;
+        const auto mask = v_reinterpret_as_u32(is_below_threshold);
+        v_store(first_point_is_valid.data() + i, ~mask & v_load(first_point_is_valid.data() + i));
       }
 
+      const auto first_points = make_points(
+        first_distances, first_reflectivities, corrected_angle_data_vec, packet_timestamp_ns,
+        in_current_scan, start_block_id, channel_id, first_return_types);
+      const auto second_points = make_points(
+        second_distances, second_reflectivities, corrected_angle_data_vec, packet_timestamp_ns,
+        in_current_scan, start_block_id + 1, channel_id, second_return_types);
       for (size_t i = 0; i < vec_len; ++i) {
         auto & frame = in_current_scan[i] ? decode_frame_ : output_frame_;
         const auto & first = packet_.body.blocks[start_block_id].units[channel_id + i];
         const auto & second = packet_.body.blocks[start_block_id + 1].units[channel_id + i];
-
-        auto first_return_type = first_return_types[i];
-        auto second_return_type = second_return_types[i];
-
-        CorrectedAngleData corrected_angle_data{
-          corrected_angle_data_vec.azimuth_rad[i],   corrected_angle_data_vec.elevation_rad[i],
-          corrected_angle_data_vec.sin_azimuth[i],   corrected_angle_data_vec.cos_azimuth[i],
-          corrected_angle_data_vec.sin_elevation[i], corrected_angle_data_vec.cos_elevation[i],
-        };
 
         if (frame.blockage_mask) {
           frame.blockage_mask->update(
             azimuths[i], channel_id + i, sensor_.get_blockage_type(first.distance));
         }
         if (first_point_is_valid[i]) {
-          NebulaPoint first_point = make_point(
-            first, corrected_angle_data, packet_timestamp_ns, frame.scan_timestamp_ns,
-            start_block_id, channel_id + i, first_return_type);
+          NebulaPoint first_point = first_points[i];
           if (!mask_filter_ || !mask_filter_->excluded(first_point)) {
             frame.pointcloud->emplace_back(first_point);
           }
@@ -384,9 +420,7 @@ private:
             azimuths[i], channel_id + i, sensor_.get_blockage_type(second.distance));
         }
         if (second_point_is_valid[i]) {
-          NebulaPoint second_point = make_point(
-            second, corrected_angle_data, packet_timestamp_ns, frame.scan_timestamp_ns,
-            start_block_id + 1, channel_id + i, second_return_type);
+          NebulaPoint second_point = second_points[i];
           if (!mask_filter_ || !mask_filter_->excluded(second_point)) {
             frame.pointcloud->emplace_back(second_point);
           }

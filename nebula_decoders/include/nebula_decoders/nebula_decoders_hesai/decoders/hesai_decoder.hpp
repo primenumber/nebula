@@ -386,86 +386,111 @@ private:
     using namespace cv;
     std::array<NebulaPoint, vec_len> point_array;
 
-    const auto x0 = v_load(points.x.data());
-    const auto y0 = v_load(points.y.data());
-    v_float32x4 xy0l, xy0h;
-    v_zip(x0, y0, xy0l, xy0h);
-    const auto x1 = v_load(points.x.data() + 4);
-    const auto y1 = v_load(points.y.data() + 4);
-    v_float32x4 xy1l, xy1h;
-    v_zip(x1, y1, xy1l, xy1h);
-    const auto z0 = v_load(points.z.data());
-    const auto z1 = v_load(points.z.data() + 4);
+    // split into 4 sets(0, 1, 2, 3) of 4 points
+
+    // u8 0123
     const auto intensity0123 = v_load(points.intensity.data());
     const auto return_type0123 = v_load(points.return_type.data());
     v_uint8x16 ir01, ir23;
     v_zip(intensity0123, return_type0123, ir01, ir23);
+
+    // u16 01
     const auto channel01 = v_load(points.channel.data());
     v_uint16x8 irc0, irc1;
     v_zip(v_reinterpret_as_u16(ir01), channel01, irc0, irc1);
-    v_uint32x4 zirc0l, zirc0h, zirc1l, zirc1h;
+
+    // f32 0
+    const auto x0 = v_load(points.x.data());
+    const auto y0 = v_load(points.y.data());
+    v_float32x4 xy0l, xy0h;
+    v_zip(x0, y0, xy0l, xy0h);
+    const auto z0 = v_load(points.z.data());
+    v_uint32x4 zirc0l, zirc0h;
     v_zip(v_reinterpret_as_u32(z0), v_reinterpret_as_u32(irc0), zirc0l, zirc0h);
-    v_zip(v_reinterpret_as_u32(z1), v_reinterpret_as_u32(irc1), zirc1l, zirc1h);
-    const auto channel23 = v_load(points.channel.data() + 8);
-    v_uint16x8 irc2, irc3;
-    v_zip(v_reinterpret_as_u16(ir23), channel23, irc2, irc3);
-    const auto z2 = v_load(points.z.data() + 8);
-    const auto z3 = v_load(points.z.data() + 12);
-    v_uint32x4 zirc2l, zirc2h, zirc3l, zirc3h;
-    v_zip(v_reinterpret_as_u32(z2), v_reinterpret_as_u32(irc2), zirc2l, zirc2h);
-    v_zip(v_reinterpret_as_u32(z3), v_reinterpret_as_u32(irc3), zirc3l, zirc3h);
     const auto distance0 = v_load(reinterpret_cast<const float *>(points.distance.data()));
     const auto time_stamp0 = v_load(reinterpret_cast<const float *>(points.time_stamp.data()));
     v_float32x4 dt0l, dt0h;
     v_zip(distance0, time_stamp0, dt0l, dt0h);
-    const auto distance1 = v_load(reinterpret_cast<const float *>(points.distance.data() + 4));
-    const auto time_stamp1 = v_load(reinterpret_cast<const float *>(points.time_stamp.data() + 4));
-    v_float32x4 dt1l, dt1h;
-    v_zip(distance1, time_stamp1, dt1l, dt1h);
     const auto azimuth0 = v_load(points.azimuth.data());
     const auto elevation0 = v_load(points.elevation.data());
     v_float32x4 ae0l, ae0h;
     v_zip(azimuth0, elevation0, ae0l, ae0h);
-    const auto azimuth1 = v_load(points.azimuth.data() + 4);
-    const auto elevation1 = v_load(points.elevation.data() + 4);
-    v_float32x4 ae1l, ae1h;
-    v_zip(azimuth1, elevation1, ae1l, ae1h);
+
+    // Store
     v_store_interleave(
       reinterpret_cast<float *>(&point_array[0]), xy0l, v_reinterpret_as_f32(zirc0l), dt0l, ae0l);
     v_store_interleave(
       reinterpret_cast<float *>(&point_array[2]), xy0h, v_reinterpret_as_f32(zirc0h), dt0h, ae0h);
+
+    // f32 1
+    const auto x1 = v_load(points.x.data() + 4);
+    const auto y1 = v_load(points.y.data() + 4);
+    v_float32x4 xy1l, xy1h;
+    v_zip(x1, y1, xy1l, xy1h);
+    const auto z1 = v_load(points.z.data() + 4);
+    v_uint32x4 zirc1l, zirc1h;
+    v_zip(v_reinterpret_as_u32(z1), v_reinterpret_as_u32(irc1), zirc1l, zirc1h);
+    const auto distance1 = v_load(reinterpret_cast<const float *>(points.distance.data() + 4));
+    const auto time_stamp1 = v_load(reinterpret_cast<const float *>(points.time_stamp.data() + 4));
+    v_float32x4 dt1l, dt1h;
+    v_zip(distance1, time_stamp1, dt1l, dt1h);
+    const auto azimuth1 = v_load(points.azimuth.data() + 4);
+    const auto elevation1 = v_load(points.elevation.data() + 4);
+    v_float32x4 ae1l, ae1h;
+    v_zip(azimuth1, elevation1, ae1l, ae1h);
+
+    // Store
     v_store_interleave(
       reinterpret_cast<float *>(&point_array[4]), xy1l, v_reinterpret_as_f32(zirc1l), dt1l, ae1l);
     v_store_interleave(
       reinterpret_cast<float *>(&point_array[6]), xy1h, v_reinterpret_as_f32(zirc1h), dt1h, ae1h);
+
+    // u16 23
+    const auto channel23 = v_load(points.channel.data() + 8);
+    v_uint16x8 irc2, irc3;
+    v_zip(v_reinterpret_as_u16(ir23), channel23, irc2, irc3);
+
+    // f32 2
     const auto x2 = v_load(points.x.data() + 8);
     const auto y2 = v_load(points.y.data() + 8);
     v_float32x4 xy2l, xy2h;
     v_zip(x2, y2, xy2l, xy2h);
-    const auto x3 = v_load(points.x.data() + 12);
-    const auto y3 = v_load(points.y.data() + 12);
-    v_float32x4 xy3l, xy3h;
-    v_zip(x3, y3, xy3l, xy3h);
+    const auto z2 = v_load(points.z.data() + 8);
+    v_uint32x4 zirc2l, zirc2h;
+    v_zip(v_reinterpret_as_u32(z2), v_reinterpret_as_u32(irc2), zirc2l, zirc2h);
     const auto distance2 = v_load(reinterpret_cast<const float *>(points.distance.data() + 8));
     const auto time_stamp2 = v_load(reinterpret_cast<const float *>(points.time_stamp.data() + 8));
     v_float32x4 dt2l, dt2h;
     v_zip(distance2, time_stamp2, dt2l, dt2h);
-    const auto distance3 = v_load(reinterpret_cast<const float *>(points.distance.data() + 12));
-    const auto time_stamp3 = v_load(reinterpret_cast<const float *>(points.time_stamp.data() + 12));
-    v_float32x4 dt3l, dt3h;
-    v_zip(distance3, time_stamp3, dt3l, dt3h);
     const auto azimuth2 = v_load(points.azimuth.data() + 8);
     const auto elevation2 = v_load(points.elevation.data() + 8);
     v_float32x4 ae2l, ae2h;
     v_zip(azimuth2, elevation2, ae2l, ae2h);
-    const auto azimuth3 = v_load(points.azimuth.data() + 12);
-    const auto elevation3 = v_load(points.elevation.data() + 12);
-    v_float32x4 ae3l, ae3h;
-    v_zip(azimuth3, elevation3, ae3l, ae3h);
+
+    // Store
     v_store_interleave(
       reinterpret_cast<float *>(&point_array[8]), xy2l, v_reinterpret_as_f32(zirc2l), dt2l, ae2l);
     v_store_interleave(
       reinterpret_cast<float *>(&point_array[10]), xy2h, v_reinterpret_as_f32(zirc2h), dt2h, ae2h);
+
+    // f32 3
+    const auto x3 = v_load(points.x.data() + 12);
+    const auto y3 = v_load(points.y.data() + 12);
+    v_float32x4 xy3l, xy3h;
+    v_zip(x3, y3, xy3l, xy3h);
+    const auto z3 = v_load(points.z.data() + 12);
+    v_uint32x4 zirc3l, zirc3h;
+    v_zip(v_reinterpret_as_u32(z3), v_reinterpret_as_u32(irc3), zirc3l, zirc3h);
+    const auto distance3 = v_load(reinterpret_cast<const float *>(points.distance.data() + 12));
+    const auto time_stamp3 = v_load(reinterpret_cast<const float *>(points.time_stamp.data() + 12));
+    v_float32x4 dt3l, dt3h;
+    v_zip(distance3, time_stamp3, dt3l, dt3h);
+    const auto azimuth3 = v_load(points.azimuth.data() + 12);
+    const auto elevation3 = v_load(points.elevation.data() + 12);
+    v_float32x4 ae3l, ae3h;
+    v_zip(azimuth3, elevation3, ae3l, ae3h);
+
+    // Store
     v_store_interleave(
       reinterpret_cast<float *>(&point_array[12]), xy3l, v_reinterpret_as_f32(zirc3l), dt3l, ae3l);
     v_store_interleave(

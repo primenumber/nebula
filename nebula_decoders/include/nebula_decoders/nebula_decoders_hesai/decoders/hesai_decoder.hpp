@@ -324,6 +324,118 @@ private:
     return points;
   }
 
+  void convert_dual_return_chunk(
+    size_t start_block_id, size_t channel_id, bool is_inside_overlap, uint64_t packet_timestamp_ns,
+    uint32_t raw_azimuth)
+  {
+    CorrectedAngleDataVec corrected_angle_data_vec =
+      angle_corrector_.get_corrected_angle_data_vec(raw_azimuth, channel_id);
+    alignas(32) std::array<float, vec_len> azimuths(corrected_angle_data_vec.azimuth_rad);
+
+    const auto in_fov =
+      angles_are_between(scan_cut_angles_.fov_min, scan_cut_angles_.fov_max, azimuths);
+    alignas(32) std::array<uint32_t, vec_len> in_cut_angles = angles_are_between(
+      scan_cut_angles_.scan_emit_angle, scan_cut_angles_.scan_emit_angle + deg2rad(20), azimuths);
+    alignas(32) std::array<uint32_t, vec_len> in_current_scan;
+    for (size_t i = 0; i < vec_len; ++i) {
+      in_current_scan[i] = !(is_inside_overlap && in_cut_angles[i]) ? 0xffffffffu : 0u;
+    }
+
+    // Find the units corresponding to the same return group as the current one.
+    // These are used to find duplicates in multi-return mode.
+    alignas(32) const auto first_raw_distances =
+      packet_.body.blocks[start_block_id].template extract_distances<vec_len>(channel_id);
+    alignas(32) const auto second_raw_distances =
+      packet_.body.blocks[start_block_id + 1].template extract_distances<vec_len>(channel_id);
+    alignas(32) const auto first_reflectivities =
+      packet_.body.blocks[start_block_id].template extract_reflectivities<vec_len>(channel_id);
+    alignas(32) const auto second_reflectivities =
+      packet_.body.blocks[start_block_id + 1].template extract_reflectivities<vec_len>(channel_id);
+
+    alignas(32) std::array<uint32_t, vec_len> first_point_is_valid = in_fov;
+    alignas(32) std::array<uint32_t, vec_len> second_point_is_valid = in_fov;
+
+    const auto first_distances = get_and_check_distances(first_raw_distances, first_point_is_valid);
+    const auto second_distances =
+      get_and_check_distances(second_raw_distances, second_point_is_valid);
+
+    auto [first_return_types, second_return_types] = sensor_.get_dual_return_types(
+      static_cast<hesai_packet::return_mode::ReturnMode>(packet_.tail.return_mode),
+      first_reflectivities, second_reflectivities);
+
+    // Keep only last of multiple identical points
+    using namespace cv;
+    const auto return_type_identical = v_setall_u32(static_cast<uint32_t>(ReturnType::IDENTICAL));
+    for (size_t i = 0; i < vec_len; i += 4) {
+      const auto first_type_vec =
+        v_load(reinterpret_cast<const uint32_t *>(first_return_types.data() + i));
+      const auto is_identical = first_type_vec == return_type_identical;
+      const auto mask = v_reinterpret_as_u32(is_identical);
+      v_store(first_point_is_valid.data() + i, ~mask & v_load(first_point_is_valid.data() + i));
+    }
+
+    // Keep only last (if any) of multiple points that are too close
+    for (size_t i = 0; i < vec_len; i += 4) {
+      const auto first_distance_vec =
+        v_load(reinterpret_cast<const float *>(first_distances.data() + i));
+      const auto second_distance_vec =
+        v_load(reinterpret_cast<const float *>(second_distances.data() + i));
+      const auto distance_diff = v_absdiff(first_distance_vec, second_distance_vec);
+      const auto threshold = v_setall_f32(sensor_configuration_->dual_return_distance_threshold);
+      const auto is_below_threshold = distance_diff < threshold;
+      const auto mask = v_reinterpret_as_u32(is_below_threshold);
+      v_store(first_point_is_valid.data() + i, ~mask & v_load(first_point_is_valid.data() + i));
+    }
+    if (std::any_of(first_point_is_valid.begin(), first_point_is_valid.end(), [](uint32_t v) {
+          return v != 0;
+        })) {
+      const auto first_points = make_points(
+        first_distances, first_reflectivities, corrected_angle_data_vec, packet_timestamp_ns,
+        in_current_scan, start_block_id, channel_id, first_return_types);
+
+      for (size_t i = 0; i < vec_len; ++i) {
+        auto & frame = in_current_scan[i] ? decode_frame_ : output_frame_;
+        const auto & first = packet_.body.blocks[start_block_id].units[channel_id + i];
+
+        if (frame.blockage_mask) {
+          frame.blockage_mask->update(
+            azimuths[i], channel_id, sensor_.get_blockage_type(first.distance));
+        }
+        if (first_point_is_valid[i]) {
+          NebulaPoint first_point = first_points[i];
+          if (!mask_filter_ || !mask_filter_->excluded(first_point)) {
+            frame.pointcloud->emplace_back(first_point);
+          }
+        }
+      }
+    }
+
+    if (!std::any_of(second_point_is_valid.begin(), second_point_is_valid.end(), [](uint32_t v) {
+          return v != 0;
+        })) {
+      return;
+    }
+
+    const auto second_points = make_points(
+      second_distances, second_reflectivities, corrected_angle_data_vec, packet_timestamp_ns,
+      in_current_scan, start_block_id + 1, channel_id, second_return_types);
+
+    for (size_t i = 0; i < vec_len; ++i) {
+      auto & frame = in_current_scan[i] ? decode_frame_ : output_frame_;
+      const auto & second = packet_.body.blocks[start_block_id + 1].units[channel_id + i];
+      if (frame.blockage_mask) {
+        frame.blockage_mask->update(
+          azimuths[i], channel_id, sensor_.get_blockage_type(second.distance));
+      }
+      if (second_point_is_valid[i]) {
+        NebulaPoint second_point = second_points[i];
+        if (!mask_filter_ || !mask_filter_->excluded(second_point)) {
+          frame.pointcloud->emplace_back(second_point);
+        }
+      }
+    }
+  }
+
   void convert_dual_return(size_t start_block_id)
   {
     using namespace cv;
@@ -332,114 +444,8 @@ private:
     bool is_inside_overlap = angle_corrector_.is_inside_overlap(last_azimuth_, raw_azimuth);
 
     for (size_t channel_id = 0; channel_id < SensorT::packet_t::n_channels; channel_id += vec_len) {
-      CorrectedAngleDataVec corrected_angle_data_vec =
-        angle_corrector_.get_corrected_angle_data_vec(raw_azimuth, channel_id);
-      alignas(32) std::array<float, vec_len> azimuths(corrected_angle_data_vec.azimuth_rad);
-
-      const auto in_fov =
-        angles_are_between(scan_cut_angles_.fov_min, scan_cut_angles_.fov_max, azimuths);
-      alignas(32) std::array<uint32_t, vec_len> in_cut_angles = angles_are_between(
-        scan_cut_angles_.scan_emit_angle, scan_cut_angles_.scan_emit_angle + deg2rad(20), azimuths);
-      alignas(32) std::array<uint32_t, vec_len> in_current_scan;
-      for (size_t i = 0; i < vec_len; ++i) {
-        in_current_scan[i] = !(is_inside_overlap && in_cut_angles[i]) ? 0xffffffffu : 0u;
-      }
-
-      // Find the units corresponding to the same return group as the current one.
-      // These are used to find duplicates in multi-return mode.
-      alignas(32) const auto first_raw_distances =
-        packet_.body.blocks[start_block_id].template extract_distances<vec_len>(channel_id);
-      alignas(32) const auto second_raw_distances =
-        packet_.body.blocks[start_block_id + 1].template extract_distances<vec_len>(channel_id);
-      alignas(32) const auto first_reflectivities =
-        packet_.body.blocks[start_block_id].template extract_reflectivities<vec_len>(channel_id);
-      alignas(32) const auto second_reflectivities =
-        packet_.body.blocks[start_block_id + 1].template extract_reflectivities<vec_len>(
-          channel_id);
-
-      alignas(32) std::array<uint32_t, vec_len> first_point_is_valid = in_fov;
-      alignas(32) std::array<uint32_t, vec_len> second_point_is_valid = in_fov;
-
-      const auto first_distances =
-        get_and_check_distances(first_raw_distances, first_point_is_valid);
-      const auto second_distances =
-        get_and_check_distances(second_raw_distances, second_point_is_valid);
-
-      auto [first_return_types, second_return_types] = sensor_.get_dual_return_types(
-        static_cast<hesai_packet::return_mode::ReturnMode>(packet_.tail.return_mode),
-        first_reflectivities, second_reflectivities);
-
-      // Keep only last of multiple identical points
-      using namespace cv;
-      const auto return_type_identical = v_setall_u32(static_cast<uint32_t>(ReturnType::IDENTICAL));
-      for (size_t i = 0; i < vec_len; i += 4) {
-        const auto first_type_vec =
-          v_load(reinterpret_cast<const uint32_t *>(first_return_types.data() + i));
-        const auto is_identical = first_type_vec == return_type_identical;
-        const auto mask = v_reinterpret_as_u32(is_identical);
-        v_store(first_point_is_valid.data() + i, ~mask & v_load(first_point_is_valid.data() + i));
-      }
-
-      // Keep only last (if any) of multiple points that are too close
-      for (size_t i = 0; i < vec_len; i += 4) {
-        const auto first_distance_vec =
-          v_load(reinterpret_cast<const float *>(first_distances.data() + i));
-        const auto second_distance_vec =
-          v_load(reinterpret_cast<const float *>(second_distances.data() + i));
-        const auto distance_diff = v_absdiff(first_distance_vec, second_distance_vec);
-        const auto threshold = v_setall_f32(sensor_configuration_->dual_return_distance_threshold);
-        const auto is_below_threshold = distance_diff < threshold;
-        const auto mask = v_reinterpret_as_u32(is_below_threshold);
-        v_store(first_point_is_valid.data() + i, ~mask & v_load(first_point_is_valid.data() + i));
-      }
-
-      const auto first_points = make_points(
-        first_distances, first_reflectivities, corrected_angle_data_vec, packet_timestamp_ns,
-        in_current_scan, start_block_id, channel_id, first_return_types);
-      const auto second_points = make_points(
-        second_distances, second_reflectivities, corrected_angle_data_vec, packet_timestamp_ns,
-        in_current_scan, start_block_id + 1, channel_id, second_return_types);
-
-      if (std::any_of(first_point_is_valid.begin(), first_point_is_valid.end(), [](uint32_t v) {
-            return v != 0;
-          })) {
-        for (size_t i = 0; i < vec_len; ++i) {
-          auto & frame = in_current_scan[i] ? decode_frame_ : output_frame_;
-          const auto & first = packet_.body.blocks[start_block_id].units[channel_id + i];
-
-          if (frame.blockage_mask) {
-            frame.blockage_mask->update(
-              azimuths[i], channel_id + i, sensor_.get_blockage_type(first.distance));
-          }
-          if (first_point_is_valid[i]) {
-            NebulaPoint first_point = first_points[i];
-            if (!mask_filter_ || !mask_filter_->excluded(first_point)) {
-              frame.pointcloud->emplace_back(first_point);
-            }
-          }
-        }
-      }
-
-      if (!std::any_of(second_point_is_valid.begin(), second_point_is_valid.end(), [](uint32_t v) {
-            return v != 0;
-          })) {
-        continue;
-      }
-
-      for (size_t i = 0; i < vec_len; ++i) {
-        auto & frame = in_current_scan[i] ? decode_frame_ : output_frame_;
-        const auto & second = packet_.body.blocks[start_block_id + 1].units[channel_id + i];
-        if (frame.blockage_mask) {
-          frame.blockage_mask->update(
-            azimuths[i], channel_id + i, sensor_.get_blockage_type(second.distance));
-        }
-        if (second_point_is_valid[i]) {
-          NebulaPoint second_point = second_points[i];
-          if (!mask_filter_ || !mask_filter_->excluded(second_point)) {
-            frame.pointcloud->emplace_back(second_point);
-          }
-        }
-      }
+      convert_dual_return_chunk(
+        start_block_id, channel_id, is_inside_overlap, packet_timestamp_ns, raw_azimuth);
     }
   }
 

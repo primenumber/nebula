@@ -288,37 +288,49 @@ private:
     }
   }
 
-  std::array<NebulaPoint, vec_len> make_points(
+  struct NebulaPointSoA
+  {
+    alignas(32) std::array<float, vec_len> x;
+    alignas(32) std::array<float, vec_len> y;
+    alignas(32) std::array<float, vec_len> z;
+    alignas(32) std::array<float, vec_len> distance;
+    alignas(32) std::array<uint8_t, vec_len> intensity;
+    alignas(32) std::array<uint8_t, vec_len> return_type;
+    alignas(32) std::array<uint8_t, vec_len> channel;
+    alignas(32) std::array<float, vec_len> azimuth;
+    alignas(32) std::array<float, vec_len> elevation;
+    alignas(32) std::array<float, vec_len> time_stamp;
+  };
+
+  NebulaPointSoA make_points(
     const std::array<float, vec_len> & distances,
     const std::array<uint8_t, vec_len> & reflectivities,
     const CorrectedAngleDataVec & corrected_angle_data, uint64_t packet_timestamp_ns,
     const std::array<uint32_t, vec_len> in_current_scan, size_t block_id, size_t channel_id_from,
     std::array<ReturnType, vec_len> return_types)
   {
-    std::array<NebulaPoint, vec_len> points;
+    NebulaPointSoA points;
     for (size_t i = 0; i < vec_len; ++i) {
       uint64_t scan_timestamp_ns =
         in_current_scan[i] ? decode_frame_.scan_timestamp_ns : output_frame_.scan_timestamp_ns;
-      NebulaPoint & point = points[i];
-      float distance = distances[i];
-      point.distance = distance;
-      point.intensity = reflectivities[i];
-      point.time_stamp = get_point_time_relative(
+      float & point_distance = points.distance[i];
+      point_distance = distances[i];
+      points.intensity[i] = reflectivities[i];
+      points.time_stamp[i] = get_point_time_relative(
         scan_timestamp_ns, packet_timestamp_ns, block_id, channel_id_from + i);
 
-      point.return_type = static_cast<uint8_t>(return_types[i]);
-      point.channel = channel_id_from + i;
-
+      points.return_type[i] = static_cast<uint8_t>(return_types[i]);
+      points.channel[i] = channel_id_from + i;
       // The raw_azimuth and channel are only used as indices, sin/cos functions use the precise
       // corrected angles
-      float xy_distance = distance * corrected_angle_data.cos_elevation[i];
-      point.x = xy_distance * corrected_angle_data.sin_azimuth[i];
-      point.y = xy_distance * corrected_angle_data.cos_azimuth[i];
-      point.z = distance * corrected_angle_data.sin_elevation[i];
+      float xy_distance = point_distance * corrected_angle_data.cos_elevation[i];
+      points.x[i] = xy_distance * corrected_angle_data.sin_azimuth[i];
+      points.y[i] = xy_distance * corrected_angle_data.cos_azimuth[i];
+      points.z[i] = point_distance * corrected_angle_data.sin_elevation[i];
 
       // The driver wrapper converts to degrees, expects radians
-      point.azimuth = corrected_angle_data.azimuth_rad[i];
-      point.elevation = corrected_angle_data.elevation_rad[i];
+      points.azimuth[i] = corrected_angle_data.azimuth_rad[i];
+      points.elevation[i] = corrected_angle_data.elevation_rad[i];
     }
 
     return points;
@@ -359,20 +371,29 @@ private:
   }
 
   void push_points(
-    const std::array<NebulaPoint, vec_len> & points,
-    const std::array<uint32_t, vec_len> & point_is_valid,
+    const NebulaPointSoA & points, const std::array<uint32_t, vec_len> & point_is_valid,
     const std::array<uint32_t, vec_len> & in_current_scan,
     const std::array<float, vec_len> & azimuths, size_t channel_id)
   {
     for (size_t i = 0; i < vec_len; ++i) {
       auto & frame = in_current_scan[i] ? decode_frame_ : output_frame_;
-      const auto & point = points[i];
 
       if (frame.blockage_mask) {
         frame.blockage_mask->update(
-          azimuths[i], channel_id, sensor_.get_blockage_type(point.distance));
+          azimuths[i], channel_id, sensor_.get_blockage_type(points.distance[i]));
       }
       if (point_is_valid[i]) {
+        NebulaPoint point = NebulaPoint();
+        point.x = points.x[i];
+        point.y = points.y[i];
+        point.z = points.z[i];
+        point.distance = points.distance[i];
+        point.intensity = points.intensity[i];
+        point.time_stamp = points.time_stamp[i];
+        point.return_type = points.return_type[i];
+        point.channel = points.channel[i];
+        point.azimuth = points.azimuth[i];
+        point.elevation = points.elevation[i];
         if (!mask_filter_ || !mask_filter_->excluded(point)) {
           frame.pointcloud->emplace_back(point);
         }

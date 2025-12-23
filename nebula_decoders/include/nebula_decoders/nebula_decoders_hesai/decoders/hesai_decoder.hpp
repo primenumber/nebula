@@ -381,11 +381,11 @@ private:
     }
   }
 
-  void push_points(
-    const NebulaPointSoA & points, const std::array<uint32_t, vec_len> & point_is_valid,
-    const std::array<uint32_t, vec_len> & in_current_scan)
+  std::array<NebulaPoint, vec_len> transpose_to_aos(const NebulaPointSoA & points)
   {
     using namespace cv;
+    std::array<NebulaPoint, vec_len> point_array;
+
     const auto x0 = v_load(points.x.data());
     const auto y0 = v_load(points.y.data());
     v_float32x4 xy0l, xy0h;
@@ -430,7 +430,6 @@ private:
     const auto elevation1 = v_load(points.elevation.data() + 4);
     v_float32x4 ae1l, ae1h;
     v_zip(azimuth1, elevation1, ae1l, ae1h);
-    std::array<NebulaPoint, vec_len> point_array;
     v_store_interleave(
       reinterpret_cast<float *>(&point_array[0]), xy0l, v_reinterpret_as_f32(zirc0l), dt0l, ae0l);
     v_store_interleave(
@@ -471,11 +470,21 @@ private:
       reinterpret_cast<float *>(&point_array[12]), xy3l, v_reinterpret_as_f32(zirc3l), dt3l, ae3l);
     v_store_interleave(
       reinterpret_cast<float *>(&point_array[14]), xy3h, v_reinterpret_as_f32(zirc3h), dt3h, ae3h);
+
+    return point_array;
+  }
+
+  void push_points(
+    const std::array<NebulaPoint, vec_len> & points,
+    const std::array<uint32_t, vec_len> & point_is_valid,
+    const std::array<uint32_t, vec_len> & in_current_scan)
+  {
+    using namespace cv;
     for (size_t i = 0; i < vec_len; ++i) {
       if (point_is_valid[i]) {
         auto & frame = in_current_scan[i] ? decode_frame_ : output_frame_;
-        if (!mask_filter_ || !mask_filter_->excluded(point_array[i])) {
-          frame.pointcloud->emplace_back(point_array[i]);
+        if (!mask_filter_ || !mask_filter_->excluded(points[i])) {
+          frame.pointcloud->emplace_back(points[i]);
         }
       }
     }
@@ -534,7 +543,8 @@ private:
         in_current_scan, start_block_id, channel_id, first_return_types);
 
       update_blockage_mask(first_points, channel_id);
-      push_points(first_points, first_point_is_valid, in_current_scan);
+      const auto first_points_aos = transpose_to_aos(first_points);
+      push_points(first_points_aos, first_point_is_valid, in_current_scan);
     }
 
     if (std::any_of(second_point_is_valid.begin(), second_point_is_valid.end(), [](uint32_t v) {
@@ -545,7 +555,8 @@ private:
         in_current_scan, start_block_id + 1, channel_id, second_return_types);
 
       update_blockage_mask(second_points, channel_id);
-      push_points(second_points, second_point_is_valid, in_current_scan);
+      const auto second_points_aos = transpose_to_aos(second_points);
+      push_points(second_points_aos, second_point_is_valid, in_current_scan);
     }
   }
 

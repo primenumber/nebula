@@ -384,7 +384,7 @@ private:
   std::array<NebulaPoint, vec_len> transpose_to_aos(const NebulaPointSoA & points)
   {
     using namespace cv;
-    std::array<NebulaPoint, vec_len> point_array;
+    alignas(32) std::array<NebulaPoint, vec_len> point_array;
 
     // split into 4 sets(0, 1, 2, 3) of 4 points
 
@@ -546,13 +546,15 @@ private:
     alignas(32) std::array<uint32_t, vec_len> first_point_is_valid = in_fov;
     alignas(32) std::array<uint32_t, vec_len> second_point_is_valid = in_fov;
 
-    const auto first_distances = get_and_check_distances(first_raw_distances, first_point_is_valid);
-    const auto second_distances =
+    alignas(32) const auto first_distances =
+      get_and_check_distances(first_raw_distances, first_point_is_valid);
+    alignas(32) const auto second_distances =
       get_and_check_distances(second_raw_distances, second_point_is_valid);
 
-    auto [first_return_types, second_return_types] = sensor_.get_dual_return_types(
-      static_cast<hesai_packet::return_mode::ReturnMode>(packet_.tail.return_mode),
-      first_reflectivities, second_reflectivities);
+    alignas(32) const auto [first_return_types, second_return_types] =
+      sensor_.get_dual_return_types(
+        static_cast<hesai_packet::return_mode::ReturnMode>(packet_.tail.return_mode),
+        first_reflectivities, second_reflectivities);
 
     // Keep only last of multiple identical points
     filter_identical_points(first_return_types, first_point_is_valid);
@@ -568,7 +570,7 @@ private:
         in_current_scan, start_block_id, channel_id, first_return_types);
 
       update_blockage_mask(first_points, channel_id);
-      const auto first_points_aos = transpose_to_aos(first_points);
+      alignas(32) const auto first_points_aos = transpose_to_aos(first_points);
       push_points(first_points_aos, first_point_is_valid, in_current_scan);
     }
 
@@ -580,7 +582,7 @@ private:
         in_current_scan, start_block_id + 1, channel_id, second_return_types);
 
       update_blockage_mask(second_points, channel_id);
-      const auto second_points_aos = transpose_to_aos(second_points);
+      alignas(32) const auto second_points_aos = transpose_to_aos(second_points);
       push_points(second_points_aos, second_point_is_valid, in_current_scan);
     }
   }

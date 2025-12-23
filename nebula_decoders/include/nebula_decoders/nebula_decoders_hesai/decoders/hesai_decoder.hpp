@@ -297,8 +297,8 @@ private:
   {
     std::array<NebulaPoint, vec_len> points;
     for (size_t i = 0; i < vec_len; ++i) {
-      const auto & frame = in_current_scan[i] ? decode_frame_ : output_frame_;
-      uint64_t scan_timestamp_ns = frame.scan_timestamp_ns;
+      uint64_t scan_timestamp_ns =
+        in_current_scan[i] ? decode_frame_.scan_timestamp_ns : output_frame_.scan_timestamp_ns;
       NebulaPoint & point = points[i];
       float distance = distances[i];
       point.distance = distance;
@@ -399,20 +399,31 @@ private:
       const auto second_points = make_points(
         second_distances, second_reflectivities, corrected_angle_data_vec, packet_timestamp_ns,
         in_current_scan, start_block_id + 1, channel_id, second_return_types);
-      for (size_t i = 0; i < vec_len; ++i) {
-        auto & frame = in_current_scan[i] ? decode_frame_ : output_frame_;
-        const auto & first = packet_.body.blocks[start_block_id].units[channel_id + i];
 
-        if (frame.blockage_mask) {
-          frame.blockage_mask->update(
-            azimuths[i], channel_id + i, sensor_.get_blockage_type(first.distance));
-        }
-        if (first_point_is_valid[i]) {
-          NebulaPoint first_point = first_points[i];
-          if (!mask_filter_ || !mask_filter_->excluded(first_point)) {
-            frame.pointcloud->emplace_back(first_point);
+      if (std::any_of(first_point_is_valid.begin(), first_point_is_valid.end(), [](uint32_t v) {
+            return v != 0;
+          })) {
+        for (size_t i = 0; i < vec_len; ++i) {
+          auto & frame = in_current_scan[i] ? decode_frame_ : output_frame_;
+          const auto & first = packet_.body.blocks[start_block_id].units[channel_id + i];
+
+          if (frame.blockage_mask) {
+            frame.blockage_mask->update(
+              azimuths[i], channel_id + i, sensor_.get_blockage_type(first.distance));
+          }
+          if (first_point_is_valid[i]) {
+            NebulaPoint first_point = first_points[i];
+            if (!mask_filter_ || !mask_filter_->excluded(first_point)) {
+              frame.pointcloud->emplace_back(first_point);
+            }
           }
         }
+      }
+
+      if (!std::any_of(second_point_is_valid.begin(), second_point_is_valid.end(), [](uint32_t v) {
+            return v != 0;
+          })) {
+        continue;
       }
 
       for (size_t i = 0; i < vec_len; ++i) {

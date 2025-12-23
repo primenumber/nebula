@@ -19,6 +19,8 @@
 #include "nebula_decoders/nebula_decoders_hesai/decoders/angle_corrector.hpp"
 
 #include <nebula_common/nebula_common.hpp>
+#include <opencv2/core/simd_intrinsics.hpp>
+#include <opencv2/opencv.hpp>
 
 #include <algorithm>
 #include <cmath>
@@ -156,21 +158,26 @@ public:
   CorrectedAngleDataVec get_corrected_angle_data_vec(
     uint32_t block_azimuth, uint32_t channel_id_from) override
   {
+    using namespace cv;
     CorrectedAngleDataVec data_vec;
 
-    for (size_t i = 0; i < 16; ++i) {
+    for (size_t i = 0; i < 16; i += 4) {
       uint32_t channel_id = channel_id_from + i;
-      float azimuth_rad = block_azimuth_rad_[block_azimuth] + azimuth_offset_rad_[channel_id];
-      azimuth_rad = normalize_angle(azimuth_rad, M_PIf * 2);
 
-      float elevation_rad = elevation_angle_rad_[channel_id];
+      const auto block_azimuth_rad = v_setall_f32(block_azimuth_rad_[block_azimuth]);
+      const auto azimuth_offset_rad = v_load(&azimuth_offset_rad_[channel_id]);
+      auto azimuth_rad = block_azimuth_rad + azimuth_offset_rad;
+      const auto factor = v_floor(azimuth_rad / v_setall_f32(M_PIf * 2.0f));
+      azimuth_rad = azimuth_rad - (v_cvt_f32(factor) * v_setall_f32(M_PIf * 2.0f));
 
-      data_vec.azimuth_rad[i] = azimuth_rad;
-      data_vec.elevation_rad[i] = elevation_rad;
-      data_vec.sin_azimuth[i] = azimuth_sin_[block_azimuth][channel_id];
-      data_vec.cos_azimuth[i] = azimuth_cos_[block_azimuth][channel_id];
-      data_vec.sin_elevation[i] = elevation_sin_[channel_id];
-      data_vec.cos_elevation[i] = elevation_cos_[channel_id];
+      const auto elevation_rad = v_load(&elevation_angle_rad_[channel_id]);
+
+      v_store(&data_vec.azimuth_rad[i], azimuth_rad);
+      v_store(&data_vec.elevation_rad[i], elevation_rad);
+      v_store(&data_vec.sin_azimuth[i], v_load(&azimuth_sin_[block_azimuth][channel_id]));
+      v_store(&data_vec.cos_azimuth[i], v_load(&azimuth_cos_[block_azimuth][channel_id]));
+      v_store(&data_vec.sin_elevation[i], v_load(&elevation_sin_[channel_id]));
+      v_store(&data_vec.cos_elevation[i], v_load(&elevation_cos_[channel_id]));
     }
 
     return data_vec;

@@ -324,6 +324,40 @@ private:
     return points;
   }
 
+  void filter_identical_points(
+    const std::array<ReturnType, vec_len> & return_types,
+    std::array<uint32_t, vec_len> & point_is_valid)
+  {
+    using namespace cv;
+    const auto return_type_identical = v_setall_u32(static_cast<uint32_t>(ReturnType::IDENTICAL));
+    for (size_t i = 0; i < vec_len; i += 4) {
+      const auto return_type_vec =
+        v_load(reinterpret_cast<const uint32_t *>(return_types.data() + i));
+      const auto is_identical = return_type_vec == return_type_identical;
+      const auto mask = v_reinterpret_as_u32(is_identical);
+      v_store(point_is_valid.data() + i, ~mask & v_load(point_is_valid.data() + i));
+    }
+  }
+
+  void filter_too_close_points(
+    const std::array<float, vec_len> & first_distances,
+    const std::array<float, vec_len> & second_distances,
+    std::array<uint32_t, vec_len> & first_point_is_valid)
+  {
+    using namespace cv;
+    for (size_t i = 0; i < vec_len; i += 4) {
+      const auto first_distance_vec =
+        v_load(reinterpret_cast<const float *>(first_distances.data() + i));
+      const auto second_distance_vec =
+        v_load(reinterpret_cast<const float *>(second_distances.data() + i));
+      const auto distance_diff = v_absdiff(first_distance_vec, second_distance_vec);
+      const auto threshold = v_setall_f32(sensor_configuration_->dual_return_distance_threshold);
+      const auto is_below_threshold = distance_diff < threshold;
+      const auto mask = v_reinterpret_as_u32(is_below_threshold);
+      v_store(first_point_is_valid.data() + i, ~mask & v_load(first_point_is_valid.data() + i));
+    }
+  }
+
   void convert_dual_return_chunk(
     size_t start_block_id, size_t channel_id, bool is_inside_overlap, uint64_t packet_timestamp_ns,
     uint32_t raw_azimuth)
@@ -364,28 +398,11 @@ private:
       first_reflectivities, second_reflectivities);
 
     // Keep only last of multiple identical points
-    using namespace cv;
-    const auto return_type_identical = v_setall_u32(static_cast<uint32_t>(ReturnType::IDENTICAL));
-    for (size_t i = 0; i < vec_len; i += 4) {
-      const auto first_type_vec =
-        v_load(reinterpret_cast<const uint32_t *>(first_return_types.data() + i));
-      const auto is_identical = first_type_vec == return_type_identical;
-      const auto mask = v_reinterpret_as_u32(is_identical);
-      v_store(first_point_is_valid.data() + i, ~mask & v_load(first_point_is_valid.data() + i));
-    }
+    filter_identical_points(first_return_types, first_point_is_valid);
 
     // Keep only last (if any) of multiple points that are too close
-    for (size_t i = 0; i < vec_len; i += 4) {
-      const auto first_distance_vec =
-        v_load(reinterpret_cast<const float *>(first_distances.data() + i));
-      const auto second_distance_vec =
-        v_load(reinterpret_cast<const float *>(second_distances.data() + i));
-      const auto distance_diff = v_absdiff(first_distance_vec, second_distance_vec);
-      const auto threshold = v_setall_f32(sensor_configuration_->dual_return_distance_threshold);
-      const auto is_below_threshold = distance_diff < threshold;
-      const auto mask = v_reinterpret_as_u32(is_below_threshold);
-      v_store(first_point_is_valid.data() + i, ~mask & v_load(first_point_is_valid.data() + i));
-    }
+    filter_too_close_points(first_distances, second_distances, first_point_is_valid);
+
     if (std::any_of(first_point_is_valid.begin(), first_point_is_valid.end(), [](uint32_t v) {
           return v != 0;
         })) {

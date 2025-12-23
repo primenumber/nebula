@@ -148,9 +148,9 @@ public:
 
   bool excluded(const NebulaPoint & point)
   {
-    double azi_normalized = (point.azimuth - azimuth_range_.start) / azimuth_range_.extent();
+    float azi_normalized = (point.azimuth - azimuth_range_.start) / azimuth_range_.extent();
 
-    auto x = static_cast<ssize_t>(std::round(azi_normalized * static_cast<double>(mask_.cols())));
+    auto x = static_cast<ssize_t>(std::round(azi_normalized * static_cast<float>(mask_.cols())));
     auto y = point.channel;
 
     bool x_out_of_bounds = x < 0 || x >= mask_.cols();
@@ -160,7 +160,7 @@ public:
   }
 
 private:
-  AngleRange<double, Radians> azimuth_range_;
+  AngleRange<float, Radians> azimuth_range_;
   Eigen::MatrixX<uint8_t> mask_;
 };
 

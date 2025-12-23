@@ -370,18 +370,23 @@ private:
     }
   }
 
+  void update_blockage_mask(const NebulaPointSoA & points, size_t channel_id)
+  {
+    for (size_t i = 0; i < vec_len; ++i) {
+      auto & frame = decode_frame_;
+      if (frame.blockage_mask) {
+        frame.blockage_mask->update(
+          points.azimuth[i], channel_id + i, sensor_.get_blockage_type(points.distance[i]));
+      }
+    }
+  }
+
   void push_points(
     const NebulaPointSoA & points, const std::array<uint32_t, vec_len> & point_is_valid,
-    const std::array<uint32_t, vec_len> & in_current_scan,
-    const std::array<float, vec_len> & azimuths, size_t channel_id)
+    const std::array<uint32_t, vec_len> & in_current_scan)
   {
     for (size_t i = 0; i < vec_len; ++i) {
       auto & frame = in_current_scan[i] ? decode_frame_ : output_frame_;
-
-      if (frame.blockage_mask) {
-        frame.blockage_mask->update(
-          azimuths[i], channel_id, sensor_.get_blockage_type(points.distance[i]));
-      }
       if (point_is_valid[i]) {
         NebulaPoint point = NebulaPoint();
         point.x = points.x[i];
@@ -453,7 +458,8 @@ private:
         first_distances, first_reflectivities, corrected_angle_data_vec, packet_timestamp_ns,
         in_current_scan, start_block_id, channel_id, first_return_types);
 
-      push_points(first_points, first_point_is_valid, in_current_scan, azimuths, channel_id);
+      update_blockage_mask(first_points, channel_id);
+      push_points(first_points, first_point_is_valid, in_current_scan);
     }
 
     if (std::any_of(second_point_is_valid.begin(), second_point_is_valid.end(), [](uint32_t v) {
@@ -463,7 +469,8 @@ private:
         second_distances, second_reflectivities, corrected_angle_data_vec, packet_timestamp_ns,
         in_current_scan, start_block_id + 1, channel_id, second_return_types);
 
-      push_points(second_points, second_point_is_valid, in_current_scan, azimuths, channel_id);
+      update_blockage_mask(second_points, channel_id);
+      push_points(second_points, second_point_is_valid, in_current_scan);
     }
   }
 

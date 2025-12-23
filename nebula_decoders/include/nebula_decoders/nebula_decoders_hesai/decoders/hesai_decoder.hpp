@@ -358,6 +358,28 @@ private:
     }
   }
 
+  void push_points(
+    const std::array<NebulaPoint, vec_len> & points,
+    const std::array<uint32_t, vec_len> & point_is_valid,
+    const std::array<uint32_t, vec_len> & in_current_scan,
+    const std::array<float, vec_len> & azimuths, size_t channel_id)
+  {
+    for (size_t i = 0; i < vec_len; ++i) {
+      auto & frame = in_current_scan[i] ? decode_frame_ : output_frame_;
+      const auto & point = points[i];
+
+      if (frame.blockage_mask) {
+        frame.blockage_mask->update(
+          azimuths[i], channel_id, sensor_.get_blockage_type(point.distance));
+      }
+      if (point_is_valid[i]) {
+        if (!mask_filter_ || !mask_filter_->excluded(point)) {
+          frame.pointcloud->emplace_back(point);
+        }
+      }
+    }
+  }
+
   void convert_dual_return_chunk(
     size_t start_block_id, size_t channel_id, bool is_inside_overlap, uint64_t packet_timestamp_ns,
     uint32_t raw_azimuth)
@@ -410,46 +432,17 @@ private:
         first_distances, first_reflectivities, corrected_angle_data_vec, packet_timestamp_ns,
         in_current_scan, start_block_id, channel_id, first_return_types);
 
-      for (size_t i = 0; i < vec_len; ++i) {
-        auto & frame = in_current_scan[i] ? decode_frame_ : output_frame_;
-        const auto & first = packet_.body.blocks[start_block_id].units[channel_id + i];
-
-        if (frame.blockage_mask) {
-          frame.blockage_mask->update(
-            azimuths[i], channel_id, sensor_.get_blockage_type(first.distance));
-        }
-        if (first_point_is_valid[i]) {
-          NebulaPoint first_point = first_points[i];
-          if (!mask_filter_ || !mask_filter_->excluded(first_point)) {
-            frame.pointcloud->emplace_back(first_point);
-          }
-        }
-      }
+      push_points(first_points, first_point_is_valid, in_current_scan, azimuths, channel_id);
     }
 
-    if (!std::any_of(second_point_is_valid.begin(), second_point_is_valid.end(), [](uint32_t v) {
+    if (std::any_of(second_point_is_valid.begin(), second_point_is_valid.end(), [](uint32_t v) {
           return v != 0;
         })) {
-      return;
-    }
+      const auto second_points = make_points(
+        second_distances, second_reflectivities, corrected_angle_data_vec, packet_timestamp_ns,
+        in_current_scan, start_block_id + 1, channel_id, second_return_types);
 
-    const auto second_points = make_points(
-      second_distances, second_reflectivities, corrected_angle_data_vec, packet_timestamp_ns,
-      in_current_scan, start_block_id + 1, channel_id, second_return_types);
-
-    for (size_t i = 0; i < vec_len; ++i) {
-      auto & frame = in_current_scan[i] ? decode_frame_ : output_frame_;
-      const auto & second = packet_.body.blocks[start_block_id + 1].units[channel_id + i];
-      if (frame.blockage_mask) {
-        frame.blockage_mask->update(
-          azimuths[i], channel_id, sensor_.get_blockage_type(second.distance));
-      }
-      if (second_point_is_valid[i]) {
-        NebulaPoint second_point = second_points[i];
-        if (!mask_filter_ || !mask_filter_->excluded(second_point)) {
-          frame.pointcloud->emplace_back(second_point);
-        }
-      }
+      push_points(second_points, second_point_is_valid, in_current_scan, azimuths, channel_id);
     }
   }
 

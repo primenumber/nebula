@@ -306,8 +306,8 @@ private:
     const std::array<float, vec_len> & distances,
     const std::array<uint8_t, vec_len> & reflectivities,
     const CorrectedAngleDataVec & corrected_angle_data, uint64_t packet_timestamp_ns,
-    const std::array<uint32_t, vec_len> in_current_scan, size_t block_id, size_t channel_id_from,
-    std::array<ReturnType, vec_len> return_types)
+    const std::array<uint32_t, vec_len> & in_current_scan, size_t block_id, size_t channel_id_from,
+    const std::array<ReturnType, vec_len> & return_types)
   {
     NebulaPointSoA points;
     const auto time_stamps =

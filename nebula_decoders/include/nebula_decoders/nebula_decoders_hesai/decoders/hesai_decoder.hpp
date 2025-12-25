@@ -755,7 +755,7 @@ private:
       static_cast<uint32_t>(packet_timestamp_ns - decode_frame_.scan_timestamp_ns);
     const auto output_packet_to_scan_offset_ns =
       static_cast<uint32_t>(packet_timestamp_ns - output_frame_.scan_timestamp_ns);
-    const auto point_to_packet_offset_ns =
+    alignas(32) const auto point_to_packet_offset_ns =
       sensor_.get_packet_relative_point_time_offsets(block_id, channel_id_from, packet_);
     for (size_t i = 0; i < vec_len; i += 4) {
       const auto in_current_scan_vec = v_load(in_current_scan.data() + i);

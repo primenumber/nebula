@@ -129,13 +129,7 @@ public:
   std::array<int32_t, 16> get_packet_relative_point_time_offsets(
     uint32_t block_id, uint32_t channel_id_from, const packet_t & packet) override
   {
-    // std::array<int32_t, 16> offsets;
-    // for (size_t i = 0; i < 16; ++i) {
-    //   offsets[i] = get_packet_relative_point_time_offset(block_id, channel_id_from + i, packet);
-    // }
-    // return offsets;
-
-    auto n_returns = hesai_packet::get_n_returns(packet.tail.return_mode);
+    auto n_returns = 2;  // hesai_packet::get_n_returns(packet.tail.return_mode);
     int block_offset_ns = 0;
     if (n_returns == 1) {
       block_offset_ns = -27778 * 2 * (2 - block_id - 1);
@@ -143,10 +137,9 @@ public:
       block_offset_ns = 0;
     }
 
-    int channel_offset_ns = 0;
     bool is_hires_mode = packet.tail.operational_state == OperationalState::HIGH_RESOLUTION;
     auto azimuth_state = packet.tail.get_azimuth_state(block_id);
-    std::array<int32_t, 16> offsets;
+    alignas(32) std::array<int32_t, 16> offsets;
     if (!is_hires_mode) {
       for (size_t i = 0; i < 16; ++i) {
         offsets[i] = block_offset_ns + 43346 + firing_time_offset_static_ns[channel_id_from + i];

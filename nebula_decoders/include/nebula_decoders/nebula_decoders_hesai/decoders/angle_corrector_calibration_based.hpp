@@ -153,6 +153,29 @@ public:
       elevation_cos_[channel_id]};
   }
 
+  CorrectedAngleDataVec get_corrected_angle_data_vec(
+    uint32_t block_azimuth, uint32_t channel_id_from) override
+  {
+    CorrectedAngleDataVec data_vec;
+
+    for (size_t i = 0; i < 16; ++i) {
+      uint32_t channel_id = channel_id_from + i;
+      float azimuth_rad = block_azimuth_rad_[block_azimuth] + azimuth_offset_rad_[channel_id];
+      azimuth_rad = normalize_angle(azimuth_rad, M_PIf * 2);
+
+      float elevation_rad = elevation_angle_rad_[channel_id];
+
+      data_vec.azimuth_rad[i] = azimuth_rad;
+      data_vec.elevation_rad[i] = elevation_rad;
+      data_vec.sin_azimuth[i] = azimuth_sin_[block_azimuth][channel_id];
+      data_vec.cos_azimuth[i] = azimuth_cos_[block_azimuth][channel_id];
+      data_vec.sin_elevation[i] = elevation_sin_[channel_id];
+      data_vec.cos_elevation[i] = elevation_cos_[channel_id];
+    }
+
+    return data_vec;
+  }
+
   bool passed_emit_angle(uint32_t last_azimuth, uint32_t current_azimuth) override
   {
     return angle_is_between(last_azimuth, current_azimuth, emit_angle_raw_, false);

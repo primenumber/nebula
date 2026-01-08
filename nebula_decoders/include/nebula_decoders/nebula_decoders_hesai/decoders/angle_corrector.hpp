@@ -60,6 +60,8 @@ public:
   /// @return The corrected angles (azimuth, elevation) in radians and their sin/cos values
   virtual CorrectedAngleData get_corrected_angle_data(
     uint32_t block_azimuth, uint32_t channel_id) = 0;
+  virtual CorrectedAngleDataVec get_corrected_angle_data_vec(
+    uint32_t block_azimuth, uint32_t channel_id_from) = 0;
 
   virtual bool passed_emit_angle(uint32_t last_azimuth, uint32_t current_azimuth) = 0;
   virtual bool passed_timestamp_reset_angle(uint32_t last_azimuth, uint32_t current_azimuth) = 0;

@@ -203,6 +203,45 @@ public:
             cos_[azimuth], sin_[elevation], cos_[elevation]};
   }
 
+  CorrectedAngleDataVec get_corrected_angle_data_vec(
+    uint32_t block_azimuth, uint32_t channel_id_from) override
+  {
+    int field = find_field(block_azimuth);
+
+    CorrectedAngleDataVec data_vec;
+
+    for (size_t i = 0; i < 16; ++i) {
+      uint32_t channel_id = channel_id_from + i;
+
+      int32_t elevation = correction_->elevation[channel_id] +
+                          correction_->get_elevation_adjust_v3(channel_id, block_azimuth) *
+                            static_cast<int32_t>(AngleUnit / 100);
+
+      // Allow negative angles in the radian value. This makes visualization of this field nicer and
+      // should have no other mathematical implications in downstream modules.
+      float elevation_rad = 2.f * elevation * M_PI / max_azimuth;
+      // Then, normalize the integer value to the positive [0, MAX_AZIMUTH] range for array indexing
+      elevation = (max_azimuth + elevation) % max_azimuth;
+
+      int32_t azimuth = (block_azimuth + max_azimuth - correction_->startFrame[field]) * 2 -
+                        correction_->azimuth[channel_id] +
+                        correction_->get_azimuth_adjust_v3(channel_id, block_azimuth) *
+                          static_cast<int32_t>(AngleUnit / 100);
+      azimuth = (max_azimuth + azimuth) % max_azimuth;
+
+      float azimuth_rad = 2.f * azimuth * M_PI / max_azimuth;
+
+      data_vec.azimuth_rad[i] = azimuth_rad;
+      data_vec.elevation_rad[i] = elevation_rad;
+      data_vec.sin_azimuth[i] = sin_[azimuth];
+      data_vec.cos_azimuth[i] = cos_[azimuth];
+      data_vec.sin_elevation[i] = sin_[elevation];
+      data_vec.cos_elevation[i] = cos_[elevation];
+    }
+
+    return data_vec;
+  }
+
   bool passed_emit_angle(uint32_t last_azimuth, uint32_t current_azimuth) override
   {
     for (const auto & frame_angles : frame_angle_info_) {

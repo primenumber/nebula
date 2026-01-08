@@ -26,6 +26,7 @@ find_package(sensor_msgs REQUIRED)
 find_package(velodyne_msgs REQUIRED)
 find_package(yaml-cpp REQUIRED)
 find_package(PNG REQUIRED)
+find_package(OpenCV REQUIRED)
 
 # Check if pcl_conversions provides modern CMake targets (ROS 2 Jazzy and later)
 # or if we need to use legacy variables (ROS 2 Humble and earlier)
@@ -64,11 +65,13 @@ add_library(nebula_decoders_hesai SHARED
 target_link_libraries(nebula_decoders_hesai PUBLIC
     ${pandar_msgs_TARGETS}
     ${PNG_LIBRARIES}
+    ${OpenCV_LIBRARIES}
 )
 
 target_include_directories(nebula_decoders_hesai PUBLIC
     ${pandar_msgs_INCLUDE_DIRS}
     ${PNG_INCLUDE_DIRS}
+    ${OpenCV_INCLUDE_DIRS}
 )
 
 # Velodyne

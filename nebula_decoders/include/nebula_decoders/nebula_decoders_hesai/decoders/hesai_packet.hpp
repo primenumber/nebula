@@ -14,6 +14,10 @@
 
 #pragma once
 
+#include <opencv2/core/simd_intrinsics.hpp>
+#include <opencv2/opencv.hpp>
+
+#include <array>
 #include <cstddef>
 #include <cstdint>
 #include <ctime>
@@ -137,6 +141,48 @@ struct Block
   using unit_t = UnitT;
 
   [[nodiscard]] uint32_t get_azimuth() const { return azimuth; }
+
+  template <size_t N>
+  [[nodiscard]] std::array<uint16_t, N> extract_distances(size_t offset) const
+  {
+    using namespace cv;
+    std::array<uint16_t, N> distances{};
+    if constexpr (std::is_same_v<unit_t, Unit3B>) {
+      constexpr size_t simd_step = 16;
+      for (size_t i = 0; i + simd_step - 1 < N; i += simd_step) {
+        const auto * const p = reinterpret_cast<const uint8_t *>(&units[offset + i]);
+        v_uint8x16 v0, v1, v2;
+        v_load_deinterleave(p, v0, v1, v2);
+        v_store_interleave(reinterpret_cast<uint8_t *>(distances.data() + i), v0, v1);
+      }
+    } else {
+      for (size_t i = 0; i < N; ++i) {
+        distances[i] = units[i + offset].distance;
+      }
+    }
+    return distances;
+  }
+
+  template <size_t N>
+  [[nodiscard]] std::array<uint8_t, N> extract_reflectivities(size_t offset) const
+  {
+    using namespace cv;
+    std::array<uint8_t, N> reflectivities{};
+    if constexpr (std::is_same_v<unit_t, Unit3B>) {
+      constexpr size_t simd_step = 16;
+      for (size_t i = 0; i + simd_step - 1 < N; i += simd_step) {
+        const auto * const p = reinterpret_cast<const uint8_t *>(&units[offset + i]);
+        v_uint8x16 v0, v1, v2;
+        v_load_deinterleave(p, v0, v1, v2);
+        v_store(reflectivities.data() + i, v2);
+      }
+    } else {
+      for (size_t i = 0; i < N; ++i) {
+        reflectivities[i] = units[i + offset].reflectivity;
+      }
+    }
+    return reflectivities;
+  }
 };
 
 template <typename UnitT, size_t UnitN>
@@ -148,6 +194,26 @@ struct FineAzimuthBlock
   UnitT units[UnitN];
 
   [[nodiscard]] uint32_t get_azimuth() const { return (azimuth << 8) + fine_azimuth; }
+
+  template <size_t N>
+  [[nodiscard]] std::array<uint16_t, N> extract_distances(size_t offset) const
+  {
+    std::array<uint16_t, N> distances{};
+    for (size_t i = 0; i < N; ++i) {
+      distances[i] = units[i + offset].distance;
+    }
+    return distances;
+  }
+
+  template <size_t N>
+  [[nodiscard]] std::array<uint8_t, N> extract_reflectivities(size_t offset) const
+  {
+    std::array<uint8_t, N> reflectivities{};
+    for (size_t i = 0; i < N; ++i) {
+      reflectivities[i] = units[i + offset].reflectivity;
+    }
+    return reflectivities;
+  }
 };
 
 template <typename UnitT, size_t UnitN>
@@ -161,6 +227,26 @@ struct SOBBlock
   UnitT units[UnitN];
 
   [[nodiscard]] uint32_t get_azimuth() const { return azimuth; }
+
+  template <size_t N>
+  [[nodiscard]] std::array<uint16_t, N> extract_distances(size_t offset) const
+  {
+    std::array<uint16_t, N> distances{};
+    for (size_t i = 0; i < N; ++i) {
+      distances[i] = units[i + offset].distance;
+    }
+    return distances;
+  }
+
+  template <size_t N>
+  [[nodiscard]] std::array<uint8_t, N> extract_reflectivities(size_t offset) const
+  {
+    std::array<uint8_t, N> reflectivities{};
+    for (size_t i = 0; i < N; ++i) {
+      reflectivities[i] = units[i + offset].reflectivity;
+    }
+    return reflectivities;
+  }
 };
 
 template <typename BlockT, size_t BlockN>

@@ -31,6 +31,19 @@ struct CorrectedAngleData
   float cos_elevation;
 };
 
+template <size_t N>
+struct CorrectedAngleDataVecBase
+{
+  alignas(32) std::array<float, N> azimuth_rad;
+  alignas(32) std::array<float, N> elevation_rad;
+  alignas(32) std::array<float, N> sin_azimuth;
+  alignas(32) std::array<float, N> cos_azimuth;
+  alignas(32) std::array<float, N> sin_elevation;
+  alignas(32) std::array<float, N> cos_elevation;
+};
+
+using CorrectedAngleDataVec = CorrectedAngleDataVecBase<16>;
+
 /// @brief Handles angle correction for given azimuth/channel combinations, as well as trigonometry
 /// lookup tables
 template <typename CorrectionDataT>

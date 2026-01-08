@@ -23,6 +23,7 @@
 #include <nebula_common/nebula_common.hpp>
 
 #include <algorithm>
+#include <cstdint>
 #include <type_traits>
 #include <vector>
 
@@ -160,8 +161,10 @@ public:
   /// @param return_units The units corresponding to all the returns in the group. These are usually
   /// from the same column across adjascent blocks.
   /// @return The return type of the point
-  virtual std::pair<ReturnType, ReturnType> get_dual_return_type(hesai_packet::return_mode::ReturnMode& return_mode, const typename PacketT::body_t::block_t::unit_t& first,
-                        typename PacketT::body_t::block_t::unit_t& second)
+  virtual std::pair<ReturnType, ReturnType> get_dual_return_type(
+    hesai_packet::return_mode::ReturnMode return_mode,
+    const typename PacketT::body_t::block_t::unit_t & first,
+    const typename PacketT::body_t::block_t::unit_t & second)
   {
     switch (return_mode) {
       case hesai_packet::return_mode::DUAL_LAST_STRONGEST:
@@ -185,6 +188,67 @@ public:
       default:
         return {ReturnType::UNKNOWN, ReturnType::UNKNOWN};
     }
+  }
+
+  template <size_t VEC_LEN>
+  std::pair<std::array<ReturnType, VEC_LEN>, std::array<ReturnType, VEC_LEN>> get_dual_return_types(
+    hesai_packet::return_mode::ReturnMode return_mode,
+    const std::array<uint8_t, VEC_LEN> & first_reflectivities,
+    const std::array<uint8_t, VEC_LEN> & second_reflectivities)
+  {
+    std::array<ReturnType, VEC_LEN> first_return_types{};
+    std::array<ReturnType, VEC_LEN> second_return_types{};
+
+    switch (return_mode) {
+      case hesai_packet::return_mode::DUAL_LAST_STRONGEST:
+        for (size_t i = 0; i < VEC_LEN; ++i) {
+          if (first_reflectivities[i] >= second_reflectivities[i]) {
+            first_return_types[i] = ReturnType::LAST_STRONGEST;
+            second_return_types[i] = ReturnType::STRONGEST;
+          } else {
+            first_return_types[i] = ReturnType::LAST;
+            second_return_types[i] = ReturnType::SECONDSTRONGEST;
+          }
+        }
+        break;
+      case hesai_packet::return_mode::DUAL_FIRST_SECOND:
+        for (size_t i = 0; i < VEC_LEN; ++i) {
+          first_return_types[i] = ReturnType::FIRST;
+          second_return_types[i] = ReturnType::SECOND;
+        }
+        break;
+      case hesai_packet::return_mode::DUAL_FIRST_LAST:
+        for (size_t i = 0; i < VEC_LEN; ++i) {
+          first_return_types[i] = ReturnType::FIRST;
+          second_return_types[i] = ReturnType::LAST;
+        }
+        break;
+      case hesai_packet::return_mode::DUAL_FIRST_STRONGEST:
+        for (size_t i = 0; i < VEC_LEN; ++i) {
+          if (first_reflectivities[i] >= second_reflectivities[i]) {
+            first_return_types[i] = ReturnType::FIRST_STRONGEST;
+            second_return_types[i] = ReturnType::STRONGEST;
+          } else {
+            first_return_types[i] = ReturnType::FIRST;
+            second_return_types[i] = ReturnType::SECONDSTRONGEST;
+          }
+        }
+        break;
+      case hesai_packet::return_mode::DUAL_STRONGEST_SECONDSTRONGEST:
+        for (size_t i = 0; i < VEC_LEN; ++i) {
+          first_return_types[i] = ReturnType::STRONGEST;
+          second_return_types[i] = ReturnType::SECONDSTRONGEST;
+        }
+        break;
+      default:
+        for (size_t i = 0; i < VEC_LEN; ++i) {
+          first_return_types[i] = ReturnType::UNKNOWN;
+          second_return_types[i] = ReturnType::UNKNOWN;
+        }
+        break;
+    }
+
+    return {first_return_types, second_return_types};
   }
 
   /// @brief Get the return type of the point given by return_idx

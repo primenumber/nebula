@@ -93,7 +93,7 @@ bool angle_is_between(
 template <typename T>
 T normalize_angle(T angle, T max_angle)
 {
-  T factor = std::floor((1.0 * angle) / max_angle);
+  T factor = std::floor((T(1.0) * angle) / max_angle);
   return angle - (factor * max_angle);
 }
 

@@ -235,10 +235,10 @@ uint64_t get_timestamp_ns(const PacketT & packet)
 /// @param packet The packet to get the distance unit from
 /// @return The distance unit in meters
 template <typename PacketT>
-double get_dis_unit(const PacketT & packet)
+float get_dis_unit(const PacketT & packet)
 {
   // Packets define distance unit in millimeters, convert to meters here
-  return packet.header.dis_unit / 1000.;
+  return packet.header.dis_unit / 1000.f;
 }
 
 // Helper trait to determine if a given struct has a functional safety part

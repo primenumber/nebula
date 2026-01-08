@@ -486,8 +486,8 @@ struct LidarConfigurationBase : EthernetSensorConfigurationBase
   uint16_t frequency_ms;
   uint16_t packet_mtu_size;
   CoordinateMode coordinate_mode;
-  double min_range;
-  double max_range;
+  float min_range;
+  float max_range;
   bool remove_nans;  /// todo: consider changing to only_finite
   std::vector<PointField> fields;
   bool use_sensor_time{false};

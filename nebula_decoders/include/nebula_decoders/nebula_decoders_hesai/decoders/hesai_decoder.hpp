@@ -28,6 +28,8 @@
 #include <nebula_common/nebula_common.hpp>
 #include <nebula_common/point_types.hpp>
 #include <nebula_common/util/stopwatch.hpp>
+#include <opencv2/core/simd_intrinsics.hpp>
+#include <opencv2/opencv.hpp>
 #include <rclcpp/logging.hpp>
 #include <rclcpp/rclcpp.hpp>
 
@@ -43,6 +45,8 @@
 
 namespace nebula::drivers
 {
+
+static constexpr size_t vec_len = 16;
 
 template <typename SensorT>
 class HesaiDecoder : public HesaiScanDecoder
@@ -122,6 +126,100 @@ private:
     }
 
     return true;
+  }
+
+  bool is_valid_distance(float distance)
+  {
+    return !(
+      distance < SensorT::min_range || SensorT::max_range < distance ||
+      distance < sensor_configuration_->min_range || sensor_configuration_->max_range < distance);
+  }
+
+  std::array<float, vec_len> get_and_check_distances(
+    const std::array<uint16_t, vec_len> & distances, std::array<uint32_t, vec_len> & valid_mask)
+  {
+    using namespace cv;
+    std::array<float, vec_len> result{};
+    const auto dis_unit = v_setall_f32(hesai_packet::get_dis_unit(packet_));
+    const auto min_range =
+      v_setall_f32(std::max(SensorT::min_range, sensor_configuration_->min_range));
+    const auto max_range =
+      v_setall_f32(std::min(SensorT::max_range, sensor_configuration_->max_range));
+    for (size_t i = 0; i < vec_len; i += 4) {
+      const auto distance_v = v_load_expand(distances.data() + i);
+      const auto distance_f32 = v_cvt_f32(v_reinterpret_as_s32(distance_v));
+      const auto distance_scaled = distance_f32 * dis_unit;
+      const auto valid_mask_vec = v_load(valid_mask.data() + i);
+      const auto valid_mask_lower = v_reinterpret_as_u32(distance_scaled >= min_range);
+      const auto valid_mask_upper = v_reinterpret_as_u32(distance_scaled <= max_range);
+      const auto valid_mask_nonzero = v_reinterpret_as_u32(distance_v != v_setall_u32(0));
+      const auto valid_mask_merged =
+        valid_mask_vec & valid_mask_lower & valid_mask_upper & valid_mask_nonzero;
+      v_store(result.data() + i, distance_scaled);
+      v_store(valid_mask.data() + i, valid_mask_merged);
+    }
+    return result;
+  }
+
+  std::array<uint32_t, vec_len> angles_are_between(
+    float start_angle, float end_angle, const std::array<float, vec_len> & angles)
+  {
+    using namespace cv;
+    alignas(32) std::array<uint32_t, vec_len> result{};
+    const auto start = v_setall_f32(start_angle);
+    const auto end = v_setall_f32(end_angle);
+    for (size_t i = 0; i < vec_len; i += 4) {
+      const auto angle_vec = v_load(angles.data() + i);
+      const auto start_le_end = start <= end;
+      const auto start_le_angle = start <= angle_vec;
+      const auto angle_le_end = angle_vec <= end;
+      const auto cond1 = start_le_angle & angle_le_end;
+      const auto cond2 = start_le_angle | angle_le_end;
+      const auto cmp_merged = v_select(start_le_end, cond1, cond2);
+      const auto cmp_int = v_reinterpret_as_u32(cmp_merged);
+      v_store(result.data() + i, cmp_int);
+    }
+    return result;
+  }
+
+  std::optional<float> get_and_check_distance(
+    const typename SensorT::packet_t::body_t::block_t::unit_t & unit)
+  {
+    float distance = hesai_packet::get_dis_unit(packet_) * unit.distance;
+    if (!is_valid_distance(distance)) {
+      return std::nullopt;
+    }
+    return distance;
+  }
+
+  NebulaPoint make_point(
+    const typename SensorT::packet_t::body_t::block_t::unit_t & unit,
+
+    const CorrectedAngleData & corrected_angle_data, uint64_t packet_timestamp_ns,
+    uint64_t scan_timestamp_ns, size_t block_id, size_t channel_id, ReturnType return_type)
+  {
+    NebulaPoint point;
+    float distance = get_distance(unit);
+    point.distance = distance;
+    point.intensity = unit.reflectivity;
+    point.time_stamp =
+      get_point_time_relative(scan_timestamp_ns, packet_timestamp_ns, block_id, channel_id);
+
+    point.return_type = static_cast<uint8_t>(return_type);
+    point.channel = channel_id;
+
+    // The raw_azimuth and channel are only used as indices, sin/cos functions use the precise
+    // corrected angles
+    float xy_distance = distance * corrected_angle_data.cos_elevation;
+    point.x = xy_distance * corrected_angle_data.sin_azimuth;
+    point.y = xy_distance * corrected_angle_data.cos_azimuth;
+    point.z = distance * corrected_angle_data.sin_elevation;
+
+    // The driver wrapper converts to degrees, expects radians
+    point.azimuth = corrected_angle_data.azimuth_rad;
+    point.elevation = corrected_angle_data.elevation_rad;
+
+    return point;
   }
 
   void convert_single_return(size_t start_block_id)

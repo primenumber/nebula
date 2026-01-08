@@ -577,25 +577,9 @@ private:
           continue;
         }
 
-        NebulaPoint point;
-        point.distance = distance;
-        point.intensity = unit.reflectivity;
-        point.time_stamp = get_point_time_relative(
-          frame.scan_timestamp_ns, packet_timestamp_ns, block_offset + start_block_id, channel_id);
-
-        point.return_type = static_cast<uint8_t>(return_type);
-        point.channel = channel_id;
-
-        // The raw_azimuth and channel are only used as indices, sin/cos functions use the precise
-        // corrected angles
-        float xy_distance = distance * corrected_angle_data.cos_elevation;
-        point.x = xy_distance * corrected_angle_data.sin_azimuth;
-        point.y = xy_distance * corrected_angle_data.cos_azimuth;
-        point.z = distance * corrected_angle_data.sin_elevation;
-
-        // The driver wrapper converts to degrees, expects radians
-        point.azimuth = corrected_angle_data.azimuth_rad;
-        point.elevation = corrected_angle_data.elevation_rad;
+        NebulaPoint point = make_point(
+          unit, corrected_angle_data, packet_timestamp_ns, frame.scan_timestamp_ns,
+          start_block_id + block_offset, channel_id, return_type);
 
         if (!mask_filter_ || !mask_filter_->excluded(point)) {
           frame.pointcloud->emplace_back(point);

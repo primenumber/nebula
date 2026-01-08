@@ -34,6 +34,7 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <cstddef>
 #include <cstdint>
 #include <memory>
 #include <optional>
@@ -123,9 +124,265 @@ private:
     return true;
   }
 
-  void convert_single_return(size_t start_block_id) { convert_many_returns(start_block_id, 1); }
+  void convert_single_return(size_t start_block_id)
+  {
+    size_t n_blocks = 1;
+    uint64_t packet_timestamp_ns = hesai_packet::get_timestamp_ns(packet_);
+    uint32_t raw_azimuth = packet_.body.blocks[start_block_id].get_azimuth();
 
-  void convert_dual_return(size_t start_block_id) { convert_many_returns(start_block_id, 2); }
+    std::vector<const typename SensorT::packet_t::body_t::block_t::unit_t *> return_units;
+
+    // If the blockage mask plugin is not present, we can return early if distance checks fail
+    const bool filters_can_return_early = !blockage_mask_plugin_;
+
+    for (size_t channel_id = 0; channel_id < SensorT::packet_t::n_channels; ++channel_id) {
+      CorrectedAngleData corrected_angle_data =
+        angle_corrector_.get_corrected_angle_data(raw_azimuth, channel_id);
+      float azimuth = corrected_angle_data.azimuth_rad;
+
+      bool in_fov = angle_is_between(scan_cut_angles_.fov_min, scan_cut_angles_.fov_max, azimuth);
+      if (!in_fov) {
+        continue;
+      }
+
+      bool in_current_scan = true;
+
+      if (
+        angle_corrector_.is_inside_overlap(last_azimuth_, raw_azimuth) &&
+        angle_is_between(
+          scan_cut_angles_.scan_emit_angle, scan_cut_angles_.scan_emit_angle + deg2rad(20),
+          azimuth)) {
+        in_current_scan = false;
+      }
+
+      // Find the units corresponding to the same return group as the current one.
+      // These are used to find duplicates in multi-return mode.
+      return_units.clear();
+      for (size_t block_offset = 0; block_offset < n_blocks; ++block_offset) {
+        return_units.push_back(
+          &packet_.body.blocks[block_offset + start_block_id].units[channel_id]);
+      }
+
+      for (size_t block_offset = 0; block_offset < n_blocks; ++block_offset) {
+        auto & unit = *return_units[block_offset];
+
+        bool point_is_valid = true;
+
+        if (unit.distance == 0) {
+          point_is_valid = false;
+        }
+
+        float distance = get_distance(unit);
+
+        if (
+          distance < SensorT::min_range || SensorT::max_range < distance ||
+          distance < sensor_configuration_->min_range ||
+          sensor_configuration_->max_range < distance) {
+          point_is_valid = false;
+        }
+
+        auto return_type = sensor_.get_return_type(
+          static_cast<hesai_packet::return_mode::ReturnMode>(packet_.tail.return_mode),
+          block_offset, return_units);
+
+        // Keep only last of multiple identical points
+        if (return_type == ReturnType::IDENTICAL && block_offset != n_blocks - 1) {
+          point_is_valid = false;
+        }
+
+        // Keep only last (if any) of multiple points that are too close
+        if (block_offset != n_blocks - 1) {
+          bool is_below_multi_return_threshold = false;
+
+          for (size_t return_idx = 0; return_idx < n_blocks; ++return_idx) {
+            if (return_idx == block_offset) {
+              continue;
+            }
+
+            if (
+              fabsf(get_distance(*return_units[return_idx]) - distance) <
+              sensor_configuration_->dual_return_distance_threshold) {
+              is_below_multi_return_threshold = true;
+              break;
+            }
+          }
+
+          if (is_below_multi_return_threshold) {
+            point_is_valid = false;
+          }
+        }
+
+        if (filters_can_return_early && !point_is_valid) {
+          continue;
+        }
+
+        auto & frame = in_current_scan ? decode_frame_ : output_frame_;
+
+        if (frame.blockage_mask) {
+          frame.blockage_mask->update(
+            azimuth, channel_id, sensor_.get_blockage_type(unit.distance));
+        }
+
+        if (!point_is_valid) {
+          continue;
+        }
+
+        NebulaPoint point;
+        point.distance = distance;
+        point.intensity = unit.reflectivity;
+        point.time_stamp = get_point_time_relative(
+          frame.scan_timestamp_ns, packet_timestamp_ns, block_offset + start_block_id, channel_id);
+
+        point.return_type = static_cast<uint8_t>(return_type);
+        point.channel = channel_id;
+
+        // The raw_azimuth and channel are only used as indices, sin/cos functions use the precise
+        // corrected angles
+        float xy_distance = distance * corrected_angle_data.cos_elevation;
+        point.x = xy_distance * corrected_angle_data.sin_azimuth;
+        point.y = xy_distance * corrected_angle_data.cos_azimuth;
+        point.z = distance * corrected_angle_data.sin_elevation;
+
+        // The driver wrapper converts to degrees, expects radians
+        point.azimuth = corrected_angle_data.azimuth_rad;
+        point.elevation = corrected_angle_data.elevation_rad;
+
+        if (!mask_filter_ || !mask_filter_->excluded(point)) {
+          frame.pointcloud->emplace_back(point);
+        }
+      }
+    }
+  }
+
+  void convert_dual_return(size_t start_block_id)
+  {
+    size_t n_blocks = 2;
+    uint64_t packet_timestamp_ns = hesai_packet::get_timestamp_ns(packet_);
+    uint32_t raw_azimuth = packet_.body.blocks[start_block_id].get_azimuth();
+
+    std::vector<const typename SensorT::packet_t::body_t::block_t::unit_t *> return_units;
+
+    // If the blockage mask plugin is not present, we can return early if distance checks fail
+    const bool filters_can_return_early = !blockage_mask_plugin_;
+
+    for (size_t channel_id = 0; channel_id < SensorT::packet_t::n_channels; ++channel_id) {
+      CorrectedAngleData corrected_angle_data =
+        angle_corrector_.get_corrected_angle_data(raw_azimuth, channel_id);
+      float azimuth = corrected_angle_data.azimuth_rad;
+
+      bool in_fov = angle_is_between(scan_cut_angles_.fov_min, scan_cut_angles_.fov_max, azimuth);
+      if (!in_fov) {
+        continue;
+      }
+
+      bool in_current_scan = true;
+
+      if (
+        angle_corrector_.is_inside_overlap(last_azimuth_, raw_azimuth) &&
+        angle_is_between(
+          scan_cut_angles_.scan_emit_angle, scan_cut_angles_.scan_emit_angle + deg2rad(20),
+          azimuth)) {
+        in_current_scan = false;
+      }
+
+      // Find the units corresponding to the same return group as the current one.
+      // These are used to find duplicates in multi-return mode.
+      return_units.clear();
+      for (size_t block_offset = 0; block_offset < n_blocks; ++block_offset) {
+        return_units.push_back(
+          &packet_.body.blocks[block_offset + start_block_id].units[channel_id]);
+      }
+
+      for (size_t block_offset = 0; block_offset < n_blocks; ++block_offset) {
+        auto & unit = *return_units[block_offset];
+
+        bool point_is_valid = true;
+
+        if (unit.distance == 0) {
+          point_is_valid = false;
+        }
+
+        float distance = get_distance(unit);
+
+        if (
+          distance < SensorT::min_range || SensorT::max_range < distance ||
+          distance < sensor_configuration_->min_range ||
+          sensor_configuration_->max_range < distance) {
+          point_is_valid = false;
+        }
+
+        auto return_type = sensor_.get_return_type(
+          static_cast<hesai_packet::return_mode::ReturnMode>(packet_.tail.return_mode),
+          block_offset, return_units);
+
+        // Keep only last of multiple identical points
+        if (return_type == ReturnType::IDENTICAL && block_offset != n_blocks - 1) {
+          point_is_valid = false;
+        }
+
+        // Keep only last (if any) of multiple points that are too close
+        if (block_offset != n_blocks - 1) {
+          bool is_below_multi_return_threshold = false;
+
+          for (size_t return_idx = 0; return_idx < n_blocks; ++return_idx) {
+            if (return_idx == block_offset) {
+              continue;
+            }
+
+            if (
+              fabsf(get_distance(*return_units[return_idx]) - distance) <
+              sensor_configuration_->dual_return_distance_threshold) {
+              is_below_multi_return_threshold = true;
+              break;
+            }
+          }
+
+          if (is_below_multi_return_threshold) {
+            point_is_valid = false;
+          }
+        }
+
+        if (filters_can_return_early && !point_is_valid) {
+          continue;
+        }
+
+        auto & frame = in_current_scan ? decode_frame_ : output_frame_;
+
+        if (frame.blockage_mask) {
+          frame.blockage_mask->update(
+            azimuth, channel_id, sensor_.get_blockage_type(unit.distance));
+        }
+
+        if (!point_is_valid) {
+          continue;
+        }
+
+        NebulaPoint point;
+        point.distance = distance;
+        point.intensity = unit.reflectivity;
+        point.time_stamp = get_point_time_relative(
+          frame.scan_timestamp_ns, packet_timestamp_ns, block_offset + start_block_id, channel_id);
+
+        point.return_type = static_cast<uint8_t>(return_type);
+        point.channel = channel_id;
+
+        // The raw_azimuth and channel are only used as indices, sin/cos functions use the precise
+        // corrected angles
+        float xy_distance = distance * corrected_angle_data.cos_elevation;
+        point.x = xy_distance * corrected_angle_data.sin_azimuth;
+        point.y = xy_distance * corrected_angle_data.cos_azimuth;
+        point.z = distance * corrected_angle_data.sin_elevation;
+
+        // The driver wrapper converts to degrees, expects radians
+        point.azimuth = corrected_angle_data.azimuth_rad;
+        point.elevation = corrected_angle_data.elevation_rad;
+
+        if (!mask_filter_ || !mask_filter_->excluded(point)) {
+          frame.pointcloud->emplace_back(point);
+        }
+      }
+    }
+  }
 
   void convert_many_returns(size_t start_block_id, size_t n_blocks)
   {

@@ -123,12 +123,11 @@ private:
     return true;
   }
 
-  /// @brief Converts a group of returns (i.e. 1 for single return, 2 for dual return, etc.) to
-  /// points and appends them to the point cloud
-  /// @param start_block_id The first block in the group of returns
-  /// @param n_blocks The number of returns in the group (has to align with the `n_returns` field in
-  /// the packet footer)
-  void convert_returns(size_t start_block_id, size_t n_blocks)
+  void convert_single_return(size_t start_block_id) { convert_many_returns(start_block_id, 1); }
+
+  void convert_dual_return(size_t start_block_id) { convert_many_returns(start_block_id, 2); }
+
+  void convert_many_returns(size_t start_block_id, size_t n_blocks)
   {
     uint64_t packet_timestamp_ns = hesai_packet::get_timestamp_ns(packet_);
     uint32_t raw_azimuth = packet_.body.blocks[start_block_id].get_azimuth();
@@ -254,6 +253,25 @@ private:
           frame.pointcloud->emplace_back(point);
         }
       }
+    }
+  }
+
+  /// @brief Converts a group of returns (i.e. 1 for single return, 2 for dual return, etc.) to
+  /// points and appends them to the point cloud
+  /// @param start_block_id The first block in the group of returns
+  /// @param n_blocks The number of returns in the group (has to align with the `n_returns` field in
+  /// the packet footer)
+  void convert_returns(size_t start_block_id, size_t n_blocks)
+  {
+    switch (n_blocks) {
+      case 1:
+        convert_single_return(start_block_id);
+        break;
+      case 2:
+        convert_dual_return(start_block_id);
+        break;
+      default:
+        convert_many_returns(start_block_id, n_blocks);
     }
   }
 

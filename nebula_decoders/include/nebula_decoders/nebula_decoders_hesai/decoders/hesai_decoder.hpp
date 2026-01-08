@@ -525,18 +525,11 @@ private:
 
         bool point_is_valid = true;
 
-        if (unit.distance == 0) {
+        const auto distance_opt = get_and_check_distance(unit);
+        if (!distance_opt.has_value()) {
           point_is_valid = false;
         }
-
-        float distance = get_distance(unit);
-
-        if (
-          distance < SensorT::min_range || SensorT::max_range < distance ||
-          distance < sensor_configuration_->min_range ||
-          sensor_configuration_->max_range < distance) {
-          point_is_valid = false;
-        }
+        const float distance = distance_opt.value();
 
         auto return_type = sensor_.get_return_type(
           static_cast<hesai_packet::return_mode::ReturnMode>(packet_.tail.return_mode),

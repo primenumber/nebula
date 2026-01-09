@@ -394,36 +394,15 @@ private:
 
       // Find the units corresponding to the same return group as the current one.
       // These are used to find duplicates in multi-return mode.
-      alignas(32) const auto first_raw_distances = [&]() {
-        std::array<uint16_t, vec_len> distances;
-        for (size_t i = 0; i < vec_len; ++i) {
-          distances[i] = packet_.body.blocks[start_block_id].units[channel_id + i].distance;
-        }
-        return distances;
-      }();
-      alignas(32) const auto second_raw_distances = [&]() {
-        std::array<uint16_t, vec_len> distances;
-        for (size_t i = 0; i < vec_len; ++i) {
-          distances[i] = packet_.body.blocks[start_block_id + 1].units[channel_id + i].distance;
-        }
-        return distances;
-      }();
-      alignas(32) const auto first_reflectivities = [&]() {
-        std::array<uint8_t, vec_len> reflectivities;
-        for (size_t i = 0; i < vec_len; ++i) {
-          reflectivities[i] =
-            packet_.body.blocks[start_block_id].units[channel_id + i].reflectivity;
-        }
-        return reflectivities;
-      }();
-      alignas(32) const auto second_reflectivities = [&]() {
-        std::array<uint8_t, vec_len> reflectivities;
-        for (size_t i = 0; i < vec_len; ++i) {
-          reflectivities[i] =
-            packet_.body.blocks[start_block_id + 1].units[channel_id + i].reflectivity;
-        }
-        return reflectivities;
-      }();
+      alignas(32) const auto first_raw_distances =
+        packet_.body.blocks[start_block_id].template extract_distances<vec_len>(channel_id);
+      alignas(32) const auto second_raw_distances =
+        packet_.body.blocks[start_block_id + 1].template extract_distances<vec_len>(channel_id);
+      alignas(32) const auto first_reflectivities =
+        packet_.body.blocks[start_block_id].template extract_reflectivities<vec_len>(channel_id);
+      alignas(32) const auto second_reflectivities =
+        packet_.body.blocks[start_block_id + 1].template extract_reflectivities<vec_len>(
+          channel_id);
 
       alignas(32) std::array<bool, vec_len> first_point_is_valid = in_fov;
       alignas(32) std::array<bool, vec_len> second_point_is_valid = in_fov;

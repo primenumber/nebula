@@ -363,7 +363,7 @@ private:
         corrected_angle_data[i] =
           angle_corrector_.get_corrected_angle_data(raw_azimuth, channel_id + i);
       }
-      std::array<float, vec_len> azimuths;
+      alignas(32) std::array<float, vec_len> azimuths;
       for (size_t i = 0; i < vec_len; ++i) {
         azimuths[i] = corrected_angle_data[i].azimuth_rad;
       }
@@ -394,21 +394,21 @@ private:
 
       // Find the units corresponding to the same return group as the current one.
       // These are used to find duplicates in multi-return mode.
-      const auto first_raw_distances = [&]() {
+      alignas(32) const auto first_raw_distances = [&]() {
         std::array<uint16_t, vec_len> distances;
         for (size_t i = 0; i < vec_len; ++i) {
           distances[i] = packet_.body.blocks[start_block_id].units[channel_id + i].distance;
         }
         return distances;
       }();
-      const auto second_raw_distances = [&]() {
+      alignas(32) const auto second_raw_distances = [&]() {
         std::array<uint16_t, vec_len> distances;
         for (size_t i = 0; i < vec_len; ++i) {
           distances[i] = packet_.body.blocks[start_block_id + 1].units[channel_id + i].distance;
         }
         return distances;
       }();
-      const auto first_reflectivities = [&]() {
+      alignas(32) const auto first_reflectivities = [&]() {
         std::array<uint8_t, vec_len> reflectivities;
         for (size_t i = 0; i < vec_len; ++i) {
           reflectivities[i] =
@@ -416,7 +416,7 @@ private:
         }
         return reflectivities;
       }();
-      const auto second_reflectivities = [&]() {
+      alignas(32) const auto second_reflectivities = [&]() {
         std::array<uint8_t, vec_len> reflectivities;
         for (size_t i = 0; i < vec_len; ++i) {
           reflectivities[i] =
@@ -425,8 +425,8 @@ private:
         return reflectivities;
       }();
 
-      std::array<bool, vec_len> first_point_is_valid = in_fov;
-      std::array<bool, vec_len> second_point_is_valid = in_fov;
+      alignas(32) std::array<bool, vec_len> first_point_is_valid = in_fov;
+      alignas(32) std::array<bool, vec_len> second_point_is_valid = in_fov;
 
       std::array<float, vec_len> first_distances;
       std::array<float, vec_len> second_distances;

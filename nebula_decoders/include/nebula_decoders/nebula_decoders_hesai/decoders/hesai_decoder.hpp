@@ -399,8 +399,8 @@ private:
         second_point_is_valid[i] = in_fov[i];
       }
 
-      std::array<float, vec_len> first_distance;
-      std::array<float, vec_len> second_distance;
+      std::array<float, vec_len> first_distances;
+      std::array<float, vec_len> second_distances;
 
       std::array<ReturnType, vec_len> first_return_type;
       std::array<ReturnType, vec_len> second_return_type;
@@ -414,21 +414,21 @@ private:
           first_point_is_valid[i] = false;
         }
 
-        first_distance[i] = get_distance(first_unit);
-        second_distance[i] = get_distance(second_unit);
+        first_distances[i] = get_distance(first_unit);
+        second_distances[i] = get_distance(second_unit);
       }
 
       for (size_t i = 0; i < vec_len; ++i) {
         if (
-          first_distance[i] < SensorT::min_range || SensorT::max_range < first_distance[i] ||
-          first_distance[i] < sensor_configuration_->min_range ||
-          sensor_configuration_->max_range < first_distance[i]) {
+          first_distances[i] < SensorT::min_range || SensorT::max_range < first_distances[i] ||
+          first_distances[i] < sensor_configuration_->min_range ||
+          sensor_configuration_->max_range < first_distances[i]) {
           first_point_is_valid[i] = false;
         }
         if (
-          second_distance[i] < SensorT::min_range || SensorT::max_range < second_distance[i] ||
-          second_distance[i] < sensor_configuration_->min_range ||
-          sensor_configuration_->max_range < second_distance[i]) {
+          second_distances[i] < SensorT::min_range || SensorT::max_range < second_distances[i] ||
+          second_distances[i] < sensor_configuration_->min_range ||
+          sensor_configuration_->max_range < second_distances[i]) {
           second_point_is_valid[i] = false;
         }
       }
@@ -455,26 +455,28 @@ private:
 
       // Keep only last (if any) of multiple points that are too close
       for (size_t i = 0; i < vec_len; ++i) {
+        float first_distance = first_distances[i];
+        float second_distance = second_distances[i];
         if (
-          fabsf(first_distance[i] - second_distance[i]) <
+          fabsf(first_distance - second_distance) <
           sensor_configuration_->dual_return_distance_threshold) {
           first_point_is_valid[i] = false;
         }
       }
 
       for (size_t i = 0; i < vec_len; ++i) {
-        const auto & first_unit = packet_.body.blocks[start_block_id].units[channel_id + i];
-        const auto & second_unit = packet_.body.blocks[start_block_id + 1].units[channel_id + i];
         auto & frame = in_current_scan[i] ? decode_frame_ : output_frame_;
+        const auto & first = packet_.body.blocks[start_block_id].units[channel_id + i];
+        const auto & second = packet_.body.blocks[start_block_id + 1].units[channel_id + i];
 
         if (frame.blockage_mask) {
           frame.blockage_mask->update(
-            azimuths[i], channel_id + i, sensor_.get_blockage_type(first_unit.distance));
+            azimuths[i], channel_id + i, sensor_.get_blockage_type(first.distance));
         }
 
         if (first_point_is_valid[i]) {
           NebulaPoint point = make_point(
-            first_unit, corrected_angle_data[i], packet_timestamp_ns, frame.scan_timestamp_ns,
+            first, corrected_angle_data[i], packet_timestamp_ns, frame.scan_timestamp_ns,
             start_block_id + 0, channel_id + i, first_return_type[i]);
 
           if (!mask_filter_ || !mask_filter_->excluded(point)) {
@@ -484,12 +486,12 @@ private:
 
         if (frame.blockage_mask) {
           frame.blockage_mask->update(
-            azimuths[i], channel_id + i, sensor_.get_blockage_type(second_unit.distance));
+            azimuths[i], channel_id + i, sensor_.get_blockage_type(second.distance));
         }
 
         if (second_point_is_valid[i]) {
           NebulaPoint point = make_point(
-            second_unit, corrected_angle_data[i], packet_timestamp_ns, frame.scan_timestamp_ns,
+            second, corrected_angle_data[i], packet_timestamp_ns, frame.scan_timestamp_ns,
             start_block_id + 1, channel_id + i, second_return_type[i]);
 
           if (!mask_filter_ || !mask_filter_->excluded(point)) {

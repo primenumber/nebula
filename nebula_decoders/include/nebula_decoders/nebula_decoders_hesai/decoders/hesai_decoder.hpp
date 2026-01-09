@@ -466,18 +466,21 @@ private:
         const auto & first = packet_.body.blocks[start_block_id].units[channel_id + i];
         const auto & second = packet_.body.blocks[start_block_id + 1].units[channel_id + i];
 
+        auto first_return_type = first_return_types[i];
+        auto second_return_type = second_return_types[i];
+
         if (frame.blockage_mask) {
           frame.blockage_mask->update(
             azimuths[i], channel_id + i, sensor_.get_blockage_type(first.distance));
         }
 
         if (first_point_is_valid[i]) {
-          NebulaPoint point = make_point(
+          NebulaPoint first_point = make_point(
             first, corrected_angle_data[i], packet_timestamp_ns, frame.scan_timestamp_ns,
-            start_block_id + 0, channel_id + i, first_return_type[i]);
+            start_block_id + 0, channel_id + i, first_return_type);
 
-          if (!mask_filter_ || !mask_filter_->excluded(point)) {
-            frame.pointcloud->emplace_back(point);
+          if (!mask_filter_ || !mask_filter_->excluded(first_point)) {
+            frame.pointcloud->emplace_back(first_point);
           }
         }
 
@@ -487,12 +490,12 @@ private:
         }
 
         if (second_point_is_valid[i]) {
-          NebulaPoint point = make_point(
+          NebulaPoint second_point = make_point(
             second, corrected_angle_data[i], packet_timestamp_ns, frame.scan_timestamp_ns,
-            start_block_id + 1, channel_id + i, second_return_type[i]);
+            start_block_id + 1, channel_id + i, second_return_type);
 
-          if (!mask_filter_ || !mask_filter_->excluded(point)) {
-            frame.pointcloud->emplace_back(point);
+          if (!mask_filter_ || !mask_filter_->excluded(second_point)) {
+            frame.pointcloud->emplace_back(second_point);
           }
         }
       }

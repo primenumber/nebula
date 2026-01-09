@@ -392,18 +392,14 @@ private:
         }
       }
 
-      std::array<bool, vec_len> first_point_is_valid;
-      std::array<bool, vec_len> second_point_is_valid;
-      for (size_t i = 0; i < vec_len; ++i) {
-        first_point_is_valid[i] = in_fov[i];
-        second_point_is_valid[i] = in_fov[i];
-      }
+      std::array<bool, vec_len> first_point_is_valid = in_fov;
+      std::array<bool, vec_len> second_point_is_valid = in_fov;
 
       std::array<float, vec_len> first_distances;
       std::array<float, vec_len> second_distances;
 
-      std::array<ReturnType, vec_len> first_return_type;
-      std::array<ReturnType, vec_len> second_return_type;
+      std::array<ReturnType, vec_len> first_return_types;
+      std::array<ReturnType, vec_len> second_return_types;
       // Find the units corresponding to the same return group as the current one.
       // These are used to find duplicates in multi-return mode.
       for (size_t i = 0; i < vec_len; ++i) {
@@ -438,17 +434,18 @@ private:
         const auto & second_unit = packet_.body.blocks[start_block_id + 1].units[channel_id + i];
         std::vector<const typename SensorT::packet_t::body_t::block_t::unit_t *> return_units{
           &first_unit, &second_unit};
-        first_return_type[i] = sensor_.get_return_type(
+        first_return_types[i] = sensor_.get_return_type(
           static_cast<hesai_packet::return_mode::ReturnMode>(packet_.tail.return_mode), 0,
           return_units);
-        second_return_type[i] = sensor_.get_return_type(
+        second_return_types[i] = sensor_.get_return_type(
           static_cast<hesai_packet::return_mode::ReturnMode>(packet_.tail.return_mode), 1,
           return_units);
       }
 
       // Keep only last of multiple identical points
       for (size_t i = 0; i < vec_len; ++i) {
-        if (first_return_type[i] == ReturnType::IDENTICAL) {
+        auto first_return_type = first_return_types[i];
+        if (first_return_type == ReturnType::IDENTICAL) {
           first_point_is_valid[i] = false;
         }
       }

@@ -170,9 +170,9 @@ private:
     alignas(32) std::array<uint32_t, vec_len> result{};
     const auto start = v_setall_f32(start_angle);
     const auto end = v_setall_f32(end_angle);
+    const auto start_le_end = start <= end;
     for (size_t i = 0; i < vec_len; i += 4) {
       const auto angle_vec = v_load(angles.data() + i);
-      const auto start_le_end = start <= end;
       const auto start_le_angle = start <= angle_vec;
       const auto angle_le_end = angle_vec <= end;
       const auto cond1 = start_le_angle & angle_le_end;

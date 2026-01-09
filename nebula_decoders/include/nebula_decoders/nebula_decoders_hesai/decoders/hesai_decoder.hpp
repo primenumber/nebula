@@ -354,14 +354,8 @@ private:
 
   void convert_dual_return(size_t start_block_id)
   {
-    size_t n_blocks = 2;
     uint64_t packet_timestamp_ns = hesai_packet::get_timestamp_ns(packet_);
     uint32_t raw_azimuth = packet_.body.blocks[start_block_id].get_azimuth();
-
-    std::vector<const typename SensorT::packet_t::body_t::block_t::unit_t *> return_units;
-
-    // If the blockage mask plugin is not present, we can return early if distance checks fail
-    const bool filters_can_return_early = !blockage_mask_plugin_;
 
     for (size_t channel_id = 0; channel_id < SensorT::packet_t::n_channels; ++channel_id) {
       CorrectedAngleData corrected_angle_data =
@@ -385,79 +379,79 @@ private:
 
       // Find the units corresponding to the same return group as the current one.
       // These are used to find duplicates in multi-return mode.
-      return_units.clear();
-      for (size_t block_offset = 0; block_offset < n_blocks; ++block_offset) {
-        return_units.push_back(
-          &packet_.body.blocks[block_offset + start_block_id].units[channel_id]);
+      const auto & first_unit = packet_.body.blocks[start_block_id].units[channel_id];
+      const auto & second_unit = packet_.body.blocks[start_block_id + 1].units[channel_id];
+
+      bool first_point_is_valid = true;
+      bool second_point_is_valid = true;
+
+      if (first_unit.distance == 0) {
+        first_point_is_valid = false;
       }
 
-      for (size_t block_offset = 0; block_offset < n_blocks; ++block_offset) {
-        auto & unit = *return_units[block_offset];
+      float first_distance = get_distance(first_unit);
+      float second_distance = get_distance(second_unit);
 
-        bool point_is_valid = true;
+      if (
+        first_distance < SensorT::min_range || SensorT::max_range < first_distance ||
+        first_distance < sensor_configuration_->min_range ||
+        sensor_configuration_->max_range < first_distance) {
+        first_point_is_valid = false;
+      }
+      if (
+        second_distance < SensorT::min_range || SensorT::max_range < second_distance ||
+        second_distance < sensor_configuration_->min_range ||
+        sensor_configuration_->max_range < second_distance) {
+        second_point_is_valid = false;
+      }
 
-        if (unit.distance == 0) {
-          point_is_valid = false;
-        }
+      std::vector<const typename SensorT::packet_t::body_t::block_t::unit_t *> return_units{
+        &first_unit, &second_unit};
+      auto first_return_type = sensor_.get_return_type(
+        static_cast<hesai_packet::return_mode::ReturnMode>(packet_.tail.return_mode), 0,
+        return_units);
+      auto second_return_type = sensor_.get_return_type(
+        static_cast<hesai_packet::return_mode::ReturnMode>(packet_.tail.return_mode), 1,
+        return_units);
 
-        float distance = get_distance(unit);
+      // Keep only last of multiple identical points
+      if (first_return_type == ReturnType::IDENTICAL) {
+        first_point_is_valid = false;
+      }
 
-        if (
-          distance < SensorT::min_range || SensorT::max_range < distance ||
-          distance < sensor_configuration_->min_range ||
-          sensor_configuration_->max_range < distance) {
-          point_is_valid = false;
-        }
+      // Keep only last (if any) of multiple points that are too close
+      if (
+        fabsf(first_distance - second_distance) <
+        sensor_configuration_->dual_return_distance_threshold) {
+        first_point_is_valid = false;
+      }
 
-        auto return_type = sensor_.get_return_type(
-          static_cast<hesai_packet::return_mode::ReturnMode>(packet_.tail.return_mode),
-          block_offset, return_units);
+      auto & frame = in_current_scan ? decode_frame_ : output_frame_;
 
-        // Keep only last of multiple identical points
-        if (return_type == ReturnType::IDENTICAL && block_offset != n_blocks - 1) {
-          point_is_valid = false;
-        }
+      if (frame.blockage_mask) {
+        frame.blockage_mask->update(
+          azimuth, channel_id, sensor_.get_blockage_type(first_unit.distance));
+      }
 
-        // Keep only last (if any) of multiple points that are too close
-        if (block_offset != n_blocks - 1) {
-          bool is_below_multi_return_threshold = false;
-
-          for (size_t return_idx = 0; return_idx < n_blocks; ++return_idx) {
-            if (return_idx == block_offset) {
-              continue;
-            }
-
-            if (
-              fabsf(get_distance(*return_units[return_idx]) - distance) <
-              sensor_configuration_->dual_return_distance_threshold) {
-              is_below_multi_return_threshold = true;
-              break;
-            }
-          }
-
-          if (is_below_multi_return_threshold) {
-            point_is_valid = false;
-          }
-        }
-
-        if (filters_can_return_early && !point_is_valid) {
-          continue;
-        }
-
-        auto & frame = in_current_scan ? decode_frame_ : output_frame_;
-
-        if (frame.blockage_mask) {
-          frame.blockage_mask->update(
-            azimuth, channel_id, sensor_.get_blockage_type(unit.distance));
-        }
-
-        if (!point_is_valid) {
-          continue;
-        }
-
+      if (first_point_is_valid) {
         NebulaPoint point = make_point(
-          unit, corrected_angle_data, packet_timestamp_ns, frame.scan_timestamp_ns,
-          start_block_id + block_offset, channel_id, return_type);
+          first_unit, corrected_angle_data, packet_timestamp_ns, frame.scan_timestamp_ns,
+          start_block_id + 0, channel_id, first_return_type);
+
+        if (!mask_filter_ || !mask_filter_->excluded(point)) {
+          frame.pointcloud->emplace_back(point);
+        }
+      }
+
+      if (frame.blockage_mask) {
+        frame.blockage_mask->update(
+          azimuth, channel_id, sensor_.get_blockage_type(second_unit.distance));
+      }
+
+      if (second_point_is_valid) {
+        NebulaPoint point = make_point(
+          second_unit, corrected_angle_data, packet_timestamp_ns, frame.scan_timestamp_ns,
+          start_block_id + 1, channel_id, second_return_type);
 
         if (!mask_filter_ || !mask_filter_->excluded(point)) {
           frame.pointcloud->emplace_back(point);

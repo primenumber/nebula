@@ -410,8 +410,6 @@ private:
       std::array<float, vec_len> first_distances;
       std::array<float, vec_len> second_distances;
 
-      std::array<ReturnType, vec_len> first_return_types;
-      std::array<ReturnType, vec_len> second_return_types;
       for (size_t i = 0; i < vec_len; ++i) {
         const auto & first_unit = packet_.body.blocks[start_block_id].units[channel_id + i];
         const auto & second_unit = packet_.body.blocks[start_block_id + 1].units[channel_id + i];
@@ -439,18 +437,9 @@ private:
         }
       }
 
-      for (size_t i = 0; i < vec_len; ++i) {
-        const auto & first_unit = packet_.body.blocks[start_block_id].units[channel_id + i];
-        const auto & second_unit = packet_.body.blocks[start_block_id + 1].units[channel_id + i];
-        std::vector<const typename SensorT::packet_t::body_t::block_t::unit_t *> return_units{
-          &first_unit, &second_unit};
-        first_return_types[i] = sensor_.get_return_type(
-          static_cast<hesai_packet::return_mode::ReturnMode>(packet_.tail.return_mode), 0,
-          return_units);
-        second_return_types[i] = sensor_.get_return_type(
-          static_cast<hesai_packet::return_mode::ReturnMode>(packet_.tail.return_mode), 1,
-          return_units);
-      }
+      auto [first_return_types, second_return_types] = sensor_.get_dual_return_types(
+        static_cast<hesai_packet::return_mode::ReturnMode>(packet_.tail.return_mode),
+        first_reflectivities, second_reflectivities);
 
       // Keep only last of multiple identical points
       for (size_t i = 0; i < vec_len; ++i) {

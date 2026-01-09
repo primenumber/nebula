@@ -310,14 +310,13 @@ private:
     std::array<ReturnType, vec_len> return_types)
   {
     NebulaPointSoA points;
+    const auto time_stamps =
+      get_point_times_relative_vec(packet_timestamp_ns, in_current_scan, block_id, channel_id_from);
     for (size_t i = 0; i < vec_len; ++i) {
-      uint64_t scan_timestamp_ns =
-        in_current_scan[i] ? decode_frame_.scan_timestamp_ns : output_frame_.scan_timestamp_ns;
       float & point_distance = points.distance[i];
       point_distance = distances[i];
       points.intensity[i] = reflectivities[i];
-      points.time_stamp[i] = get_point_time_relative(
-        scan_timestamp_ns, packet_timestamp_ns, block_id, channel_id_from + i);
+      points.time_stamp[i] = time_stamps[i];
 
       points.return_type[i] = static_cast<uint8_t>(return_types[i]);
       points.channel[i] = channel_id_from + i;
@@ -744,6 +743,31 @@ private:
       sensor_.get_packet_relative_point_time_offset(block_id, channel_id, packet_);
     auto packet_to_scan_offset_ns = static_cast<uint32_t>(packet_timestamp_ns - scan_timestamp_ns);
     return packet_to_scan_offset_ns + point_to_packet_offset_ns;
+  }
+
+  std::array<uint32_t, vec_len> get_point_times_relative_vec(
+    uint64_t packet_timestamp_ns, const std::array<uint32_t, vec_len> & in_current_scan,
+    size_t block_id, size_t channel_id_from)
+  {
+    using namespace cv;
+    alignas(32) std::array<uint32_t, vec_len> result;
+    const auto decode_packet_to_scan_offset_ns =
+      static_cast<uint32_t>(packet_timestamp_ns - decode_frame_.scan_timestamp_ns);
+    const auto output_packet_to_scan_offset_ns =
+      static_cast<uint32_t>(packet_timestamp_ns - output_frame_.scan_timestamp_ns);
+    const auto point_to_packet_offset_ns =
+      sensor_.get_packet_relative_point_time_offsets(block_id, channel_id_from, packet_);
+    for (size_t i = 0; i < vec_len; i += 4) {
+      const auto in_current_scan_vec = v_load(in_current_scan.data() + i);
+      const auto packet_to_scan_offset_ns = v_select(
+        in_current_scan_vec, v_setall_u32(decode_packet_to_scan_offset_ns),
+        v_setall_u32(output_packet_to_scan_offset_ns));
+      const auto point_time_relative = v_reinterpret_as_u32(
+        v_reinterpret_as_s32(packet_to_scan_offset_ns) +
+        v_load(point_to_packet_offset_ns.data() + i));
+      v_store(result.data() + i, point_time_relative);
+    }
+    return result;
   }
 
   DecodeFrame initialize_frame() const

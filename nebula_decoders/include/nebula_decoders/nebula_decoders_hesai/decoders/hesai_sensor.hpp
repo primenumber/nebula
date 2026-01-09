@@ -107,6 +107,16 @@ public:
   virtual int get_packet_relative_point_time_offset(
     uint32_t block_id, uint32_t channel_id, const PacketT & packet) = 0;
 
+  virtual std::array<int32_t, 16> get_packet_relative_point_time_offsets(
+    uint32_t block_id, uint32_t channel_id_from, const packet_t & packet)
+  {
+    std::array<int32_t, 16> offsets;
+    for (size_t i = 0; i < 16; ++i) {
+      offsets[i] = get_packet_relative_point_time_offset(block_id, channel_id_from + i, packet);
+    }
+    return offsets;
+  }
+
   /// @brief For a given start block index, find the earliest (lowest) relative time offset of any
   /// point in the packet in or after the start block
   /// @param start_block_id The index of the block in and after which to consider points

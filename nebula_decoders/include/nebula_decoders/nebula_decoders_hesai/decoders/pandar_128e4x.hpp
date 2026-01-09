@@ -126,6 +126,16 @@ public:
     return block_offset_ns + 43346 + channel_offset_ns;
   }
 
+  std::array<int32_t, 16> get_packet_relative_point_time_offsets(
+    uint32_t block_id, uint32_t channel_id_from, const packet_t & packet) override
+  {
+    std::array<int32_t, 16> offsets;
+    for (size_t i = 0; i < 16; ++i) {
+      offsets[i] = get_packet_relative_point_time_offset(block_id, channel_id_from + i, packet);
+    }
+    return offsets;
+  }
+
   ReturnType get_return_type(
     hesai_packet::return_mode::ReturnMode return_mode, unsigned int return_idx,
     const std::vector<const typename packet_t::body_t::block_t::unit_t *> & return_units) override

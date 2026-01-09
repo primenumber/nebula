@@ -408,7 +408,7 @@ private:
         }
         return distances;
       }();
-      const auto first_raw_reflectivities = [&]() {
+      const auto first_reflectivities = [&]() {
         std::array<uint8_t, vec_len> reflectivities;
         for (size_t i = 0; i < vec_len; ++i) {
           reflectivities[i] =
@@ -416,7 +416,7 @@ private:
         }
         return reflectivities;
       }();
-      const auto second_raw_reflectivities = [&]() {
+      const auto second_reflectivities = [&]() {
         std::array<uint8_t, vec_len> reflectivities;
         for (size_t i = 0; i < vec_len; ++i) {
           reflectivities[i] =

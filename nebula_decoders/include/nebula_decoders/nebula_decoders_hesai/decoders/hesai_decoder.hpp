@@ -392,6 +392,39 @@ private:
         }
       }
 
+      // Find the units corresponding to the same return group as the current one.
+      // These are used to find duplicates in multi-return mode.
+      const auto first_raw_distances = [&]() {
+        std::array<uint16_t, vec_len> distances;
+        for (size_t i = 0; i < vec_len; ++i) {
+          distances[i] = packet_.body.blocks[start_block_id].units[channel_id + i].distance;
+        }
+        return distances;
+      }();
+      const auto second_raw_distances = [&]() {
+        std::array<uint16_t, vec_len> distances;
+        for (size_t i = 0; i < vec_len; ++i) {
+          distances[i] = packet_.body.blocks[start_block_id + 1].units[channel_id + i].distance;
+        }
+        return distances;
+      }();
+      const auto first_raw_reflectivities = [&]() {
+        std::array<uint8_t, vec_len> reflectivities;
+        for (size_t i = 0; i < vec_len; ++i) {
+          reflectivities[i] =
+            packet_.body.blocks[start_block_id].units[channel_id + i].reflectivity;
+        }
+        return reflectivities;
+      }();
+      const auto second_raw_reflectivities = [&]() {
+        std::array<uint8_t, vec_len> reflectivities;
+        for (size_t i = 0; i < vec_len; ++i) {
+          reflectivities[i] =
+            packet_.body.blocks[start_block_id + 1].units[channel_id + i].reflectivity;
+        }
+        return reflectivities;
+      }();
+
       std::array<bool, vec_len> first_point_is_valid = in_fov;
       std::array<bool, vec_len> second_point_is_valid = in_fov;
 
@@ -400,8 +433,6 @@ private:
 
       std::array<ReturnType, vec_len> first_return_types;
       std::array<ReturnType, vec_len> second_return_types;
-      // Find the units corresponding to the same return group as the current one.
-      // These are used to find duplicates in multi-return mode.
       for (size_t i = 0; i < vec_len; ++i) {
         const auto & first_unit = packet_.body.blocks[start_block_id].units[channel_id + i];
         const auto & second_unit = packet_.body.blocks[start_block_id + 1].units[channel_id + i];

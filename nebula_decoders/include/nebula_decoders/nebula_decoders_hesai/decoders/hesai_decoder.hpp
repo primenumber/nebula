@@ -455,7 +455,7 @@ private:
         float first_distance = first_distances[i];
         float second_distance = second_distances[i];
         if (
-          fabsf(first_distance - second_distance) <
+          fabsf(second_distance - first_distance) <
           sensor_configuration_->dual_return_distance_threshold) {
           first_point_is_valid[i] = false;
         }

@@ -33,6 +33,8 @@
 #include <rclcpp/logging.hpp>
 #include <rclcpp/rclcpp.hpp>
 
+#include <boost/range/algorithm.hpp>
+
 #include <algorithm>
 #include <array>
 #include <cmath>
@@ -354,38 +356,23 @@ private:
 
   void convert_dual_return(size_t start_block_id)
   {
+    using namespace cv;
     uint64_t packet_timestamp_ns = hesai_packet::get_timestamp_ns(packet_);
     uint32_t raw_azimuth = packet_.body.blocks[start_block_id].get_azimuth();
+    bool is_inside_overlap = angle_corrector_.is_inside_overlap(last_azimuth_, raw_azimuth);
 
     for (size_t channel_id = 0; channel_id < SensorT::packet_t::n_channels; channel_id += vec_len) {
       CorrectedAngleDataVec corrected_angle_data_vec =
         angle_corrector_.get_corrected_angle_data_vec(raw_azimuth, channel_id);
       alignas(32) std::array<float, vec_len> azimuths(corrected_angle_data_vec.azimuth_rad);
 
-      std::array<uint32_t, vec_len> in_fov;
+      const auto in_fov =
+        angles_are_between(scan_cut_angles_.fov_min, scan_cut_angles_.fov_max, azimuths);
+      alignas(32) std::array<uint32_t, vec_len> in_cut_angles = angles_are_between(
+        scan_cut_angles_.scan_emit_angle, scan_cut_angles_.scan_emit_angle + deg2rad(20), azimuths);
+      alignas(32) std::array<uint32_t, vec_len> in_current_scan;
       for (size_t i = 0; i < vec_len; ++i) {
-        in_fov[i] =
-          angle_is_between(scan_cut_angles_.fov_min, scan_cut_angles_.fov_max, azimuths[i])
-            ? 0xffffffff
-            : 0x00000000;
-      }
-      if (std::all_of(in_fov.begin(), in_fov.end(), [](uint32_t v) { return !v; })) {
-        continue;
-      }
-
-      std::array<uint32_t, vec_len> in_current_scan;
-      for (size_t i = 0; i < vec_len; ++i) {
-        in_current_scan[i] = 0xffffffff;
-      }
-
-      for (size_t i = 0; i < vec_len; ++i) {
-        if (
-          angle_corrector_.is_inside_overlap(last_azimuth_, raw_azimuth) &&
-          angle_is_between(
-            scan_cut_angles_.scan_emit_angle, scan_cut_angles_.scan_emit_angle + deg2rad(20),
-            azimuths[i])) {
-          in_current_scan[i] = 0;
-        }
+        in_current_scan[i] = !(is_inside_overlap && in_cut_angles[i]) ? 0xffffffffu : 0u;
       }
 
       // Find the units corresponding to the same return group as the current one.
@@ -449,12 +436,10 @@ private:
           frame.blockage_mask->update(
             azimuths[i], channel_id + i, sensor_.get_blockage_type(first.distance));
         }
-
         if (first_point_is_valid[i]) {
           NebulaPoint first_point = make_point(
             first, corrected_angle_data, packet_timestamp_ns, frame.scan_timestamp_ns,
-            start_block_id + 0, channel_id + i, first_return_type);
-
+            start_block_id, channel_id + i, first_return_type);
           if (!mask_filter_ || !mask_filter_->excluded(first_point)) {
             frame.pointcloud->emplace_back(first_point);
           }
@@ -464,12 +449,10 @@ private:
           frame.blockage_mask->update(
             azimuths[i], channel_id + i, sensor_.get_blockage_type(second.distance));
         }
-
         if (second_point_is_valid[i]) {
           NebulaPoint second_point = make_point(
             second, corrected_angle_data, packet_timestamp_ns, frame.scan_timestamp_ns,
             start_block_id + 1, channel_id + i, second_return_type);
-
           if (!mask_filter_ || !mask_filter_->excluded(second_point)) {
             frame.pointcloud->emplace_back(second_point);
           }

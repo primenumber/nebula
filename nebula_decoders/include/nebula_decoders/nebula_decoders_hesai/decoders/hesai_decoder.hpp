@@ -368,18 +368,20 @@ private:
         azimuths[i] = corrected_angle_data[i].azimuth_rad;
       }
 
-      std::array<bool, vec_len> in_fov;
+      std::array<uint32_t, vec_len> in_fov;
       for (size_t i = 0; i < vec_len; ++i) {
         in_fov[i] =
-          angle_is_between(scan_cut_angles_.fov_min, scan_cut_angles_.fov_max, azimuths[i]);
+          angle_is_between(scan_cut_angles_.fov_min, scan_cut_angles_.fov_max, azimuths[i])
+            ? 0xffffffff
+            : 0x00000000;
       }
-      if (std::all_of(in_fov.begin(), in_fov.end(), [](bool v) { return !v; })) {
+      if (std::all_of(in_fov.begin(), in_fov.end(), [](uint32_t v) { return !v; })) {
         continue;
       }
 
-      std::array<bool, vec_len> in_current_scan;
+      std::array<uint32_t, vec_len> in_current_scan;
       for (size_t i = 0; i < vec_len; ++i) {
-        in_current_scan[i] = true;
+        in_current_scan[i] = 0xffffffff;
       }
 
       for (size_t i = 0; i < vec_len; ++i) {
@@ -388,7 +390,7 @@ private:
           angle_is_between(
             scan_cut_angles_.scan_emit_angle, scan_cut_angles_.scan_emit_angle + deg2rad(20),
             azimuths[i])) {
-          in_current_scan[i] = false;
+          in_current_scan[i] = 0;
         }
       }
 
@@ -404,8 +406,8 @@ private:
         packet_.body.blocks[start_block_id + 1].template extract_reflectivities<vec_len>(
           channel_id);
 
-      alignas(32) std::array<bool, vec_len> first_point_is_valid = in_fov;
-      alignas(32) std::array<bool, vec_len> second_point_is_valid = in_fov;
+      alignas(32) std::array<uint32_t, vec_len> first_point_is_valid = in_fov;
+      alignas(32) std::array<uint32_t, vec_len> second_point_is_valid = in_fov;
 
       std::array<float, vec_len> first_distances;
       std::array<float, vec_len> second_distances;
@@ -415,7 +417,7 @@ private:
         const auto & second_unit = packet_.body.blocks[start_block_id + 1].units[channel_id + i];
 
         if (first_unit.distance == 0) {
-          first_point_is_valid[i] = false;
+          first_point_is_valid[i] = 0;
         }
 
         first_distances[i] = get_distance(first_unit);
@@ -427,13 +429,13 @@ private:
           first_distances[i] < SensorT::min_range || SensorT::max_range < first_distances[i] ||
           first_distances[i] < sensor_configuration_->min_range ||
           sensor_configuration_->max_range < first_distances[i]) {
-          first_point_is_valid[i] = false;
+          first_point_is_valid[i] = 0;
         }
         if (
           second_distances[i] < SensorT::min_range || SensorT::max_range < second_distances[i] ||
           second_distances[i] < sensor_configuration_->min_range ||
           sensor_configuration_->max_range < second_distances[i]) {
-          second_point_is_valid[i] = false;
+          second_point_is_valid[i] = 0;
         }
       }
 
@@ -445,7 +447,7 @@ private:
       for (size_t i = 0; i < vec_len; ++i) {
         auto first_return_type = first_return_types[i];
         if (first_return_type == ReturnType::IDENTICAL) {
-          first_point_is_valid[i] = false;
+          first_point_is_valid[i] = 0;
         }
       }
 
@@ -456,7 +458,7 @@ private:
         if (
           fabsf(second_distance - first_distance) <
           sensor_configuration_->dual_return_distance_threshold) {
-          first_point_is_valid[i] = false;
+          first_point_is_valid[i] = 0;
         }
       }
 

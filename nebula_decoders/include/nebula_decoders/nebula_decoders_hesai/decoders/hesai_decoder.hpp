@@ -358,15 +358,9 @@ private:
     uint32_t raw_azimuth = packet_.body.blocks[start_block_id].get_azimuth();
 
     for (size_t channel_id = 0; channel_id < SensorT::packet_t::n_channels; channel_id += vec_len) {
-      std::array<CorrectedAngleData, vec_len> corrected_angle_data;
-      for (size_t i = 0; i < vec_len; ++i) {
-        corrected_angle_data[i] =
-          angle_corrector_.get_corrected_angle_data(raw_azimuth, channel_id + i);
-      }
-      alignas(32) std::array<float, vec_len> azimuths;
-      for (size_t i = 0; i < vec_len; ++i) {
-        azimuths[i] = corrected_angle_data[i].azimuth_rad;
-      }
+      CorrectedAngleDataVec corrected_angle_data_vec =
+        angle_corrector_.get_corrected_angle_data_vec(raw_azimuth, channel_id);
+      alignas(32) std::array<float, vec_len> azimuths(corrected_angle_data_vec.azimuth_rad);
 
       std::array<uint32_t, vec_len> in_fov;
       for (size_t i = 0; i < vec_len; ++i) {
@@ -445,6 +439,12 @@ private:
         auto first_return_type = first_return_types[i];
         auto second_return_type = second_return_types[i];
 
+        CorrectedAngleData corrected_angle_data{
+          corrected_angle_data_vec.azimuth_rad[i],   corrected_angle_data_vec.elevation_rad[i],
+          corrected_angle_data_vec.sin_azimuth[i],   corrected_angle_data_vec.cos_azimuth[i],
+          corrected_angle_data_vec.sin_elevation[i], corrected_angle_data_vec.cos_elevation[i],
+        };
+
         if (frame.blockage_mask) {
           frame.blockage_mask->update(
             azimuths[i], channel_id + i, sensor_.get_blockage_type(first.distance));
@@ -452,7 +452,7 @@ private:
 
         if (first_point_is_valid[i]) {
           NebulaPoint first_point = make_point(
-            first, corrected_angle_data[i], packet_timestamp_ns, frame.scan_timestamp_ns,
+            first, corrected_angle_data, packet_timestamp_ns, frame.scan_timestamp_ns,
             start_block_id + 0, channel_id + i, first_return_type);
 
           if (!mask_filter_ || !mask_filter_->excluded(first_point)) {
@@ -467,7 +467,7 @@ private:
 
         if (second_point_is_valid[i]) {
           NebulaPoint second_point = make_point(
-            second, corrected_angle_data[i], packet_timestamp_ns, frame.scan_timestamp_ns,
+            second, corrected_angle_data, packet_timestamp_ns, frame.scan_timestamp_ns,
             start_block_id + 1, channel_id + i, second_return_type);
 
           if (!mask_filter_ || !mask_filter_->excluded(second_point)) {

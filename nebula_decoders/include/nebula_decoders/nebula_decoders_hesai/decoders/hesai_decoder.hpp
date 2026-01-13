@@ -409,35 +409,10 @@ private:
       alignas(32) std::array<uint32_t, vec_len> first_point_is_valid = in_fov;
       alignas(32) std::array<uint32_t, vec_len> second_point_is_valid = in_fov;
 
-      std::array<float, vec_len> first_distances;
-      std::array<float, vec_len> second_distances;
-
-      for (size_t i = 0; i < vec_len; ++i) {
-        const auto & first_unit = packet_.body.blocks[start_block_id].units[channel_id + i];
-        const auto & second_unit = packet_.body.blocks[start_block_id + 1].units[channel_id + i];
-
-        if (first_unit.distance == 0) {
-          first_point_is_valid[i] = 0;
-        }
-
-        first_distances[i] = get_distance(first_unit);
-        second_distances[i] = get_distance(second_unit);
-      }
-
-      for (size_t i = 0; i < vec_len; ++i) {
-        if (
-          first_distances[i] < SensorT::min_range || SensorT::max_range < first_distances[i] ||
-          first_distances[i] < sensor_configuration_->min_range ||
-          sensor_configuration_->max_range < first_distances[i]) {
-          first_point_is_valid[i] = 0;
-        }
-        if (
-          second_distances[i] < SensorT::min_range || SensorT::max_range < second_distances[i] ||
-          second_distances[i] < sensor_configuration_->min_range ||
-          sensor_configuration_->max_range < second_distances[i]) {
-          second_point_is_valid[i] = 0;
-        }
-      }
+      const auto first_distances =
+        get_and_check_distances(first_raw_distances, first_point_is_valid);
+      const auto second_distances =
+        get_and_check_distances(second_raw_distances, second_point_is_valid);
 
       auto [first_return_types, second_return_types] = sensor_.get_dual_return_types(
         static_cast<hesai_packet::return_mode::ReturnMode>(packet_.tail.return_mode),

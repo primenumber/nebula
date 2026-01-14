@@ -161,7 +161,7 @@ public:
     using namespace cv;
     CorrectedAngleDataVec data_vec;
 
-    for (size_t i = 0; i < 16; i += 4) {
+    for (size_t i = 0; i < data_vec.size(); i += 4) {
       uint32_t channel_id = channel_id_from + i;
 
       const auto block_azimuth_rad = v_setall_f32(block_azimuth_rad_[block_azimuth]);
@@ -170,10 +170,8 @@ public:
       const auto factor = v_floor(azimuth_rad / v_setall_f32(M_PIf * 2.0f));
       azimuth_rad = azimuth_rad - (v_cvt_f32(factor) * v_setall_f32(M_PIf * 2.0f));
 
-      const auto elevation_rad = v_load(&elevation_angle_rad_[channel_id]);
-
       v_store(&data_vec.azimuth_rad[i], azimuth_rad);
-      v_store(&data_vec.elevation_rad[i], elevation_rad);
+      v_store(&data_vec.elevation_rad[i], v_load(&elevation_angle_rad_[channel_id]));
       v_store(&data_vec.sin_azimuth[i], v_load(&azimuth_sin_[block_azimuth][channel_id]));
       v_store(&data_vec.cos_azimuth[i], v_load(&azimuth_cos_[block_azimuth][channel_id]));
       v_store(&data_vec.sin_elevation[i], v_load(&elevation_sin_[channel_id]));

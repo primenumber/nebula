@@ -34,6 +34,7 @@ struct CorrectedAngleData
 template <size_t N>
 struct CorrectedAngleDataVecBase
 {
+  [[nodiscard]] size_t size() const { return N; }
   alignas(32) std::array<float, N> azimuth_rad;
   alignas(32) std::array<float, N> elevation_rad;
   alignas(32) std::array<float, N> sin_azimuth;

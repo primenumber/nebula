@@ -463,6 +463,7 @@ private:
     size_t start_block_id, size_t channel_id, bool is_inside_overlap, uint64_t packet_timestamp_ns,
     uint32_t raw_azimuth)
   {
+    const bool filters_can_return_early = !blockage_mask_plugin_;
     CorrectedAngleDataVec corrected_angle_data_vec =
       angle_corrector_.get_corrected_angle_data_vec(raw_azimuth, channel_id);
     alignas(32) std::array<float, vec_len> azimuths(corrected_angle_data_vec.azimuth_rad);
@@ -495,6 +496,17 @@ private:
     alignas(32) const auto second_distances =
       get_and_check_distances(second_raw_distances, second_point_is_valid);
 
+    if (
+      filters_can_return_early &&
+      std::all_of(
+        first_point_is_valid.begin(), first_point_is_valid.end(),
+        [](uint32_t v) { return v == 0; }) &&
+      std::all_of(second_point_is_valid.begin(), second_point_is_valid.end(), [](uint32_t v) {
+        return v == 0;
+      })) {
+      return;
+    }
+
     alignas(32) const auto [first_return_types, second_return_types] =
       sensor_.get_dual_return_types(
         static_cast<hesai_packet::return_mode::ReturnMode>(packet_.tail.return_mode),
@@ -506,9 +518,10 @@ private:
     // Keep only last (if any) of multiple points that are too close
     filter_too_close_points(first_distances, second_distances, first_point_is_valid);
 
-    if (std::any_of(first_point_is_valid.begin(), first_point_is_valid.end(), [](uint32_t v) {
-          return v != 0;
-        })) {
+    if (
+      !filters_can_return_early || std::any_of(
+                                     first_point_is_valid.begin(), first_point_is_valid.end(),
+                                     [](uint32_t v) { return v != 0; })) {
       const auto first_points = make_points(
         first_distances, first_reflectivities, corrected_angle_data_vec, packet_timestamp_ns,
         in_current_scan, start_block_id, channel_id, first_return_types);
@@ -518,9 +531,10 @@ private:
       push_points(first_points_aos, first_point_is_valid, in_current_scan);
     }
 
-    if (std::any_of(second_point_is_valid.begin(), second_point_is_valid.end(), [](uint32_t v) {
-          return v != 0;
-        })) {
+    if (
+      !filters_can_return_early || std::any_of(
+                                     second_point_is_valid.begin(), second_point_is_valid.end(),
+                                     [](uint32_t v) { return v != 0; })) {
       const auto second_points = make_points(
         second_distances, second_reflectivities, corrected_angle_data_vec, packet_timestamp_ns,
         in_current_scan, start_block_id + 1, channel_id, second_return_types);
